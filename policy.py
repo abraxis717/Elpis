@@ -54,6 +54,19 @@ EXTRA.update({
     'source/native/H_ECS/tests/prospect_qual.c': '83e42e64f8e6400386581cc3bf14dbde3647c3bfdb8980505c66ca3ba8418765',
     'source/native/H_ECS/tests/temporal_qual.c': 'd6ed6d33d0db959ef97a73da1804eb8219f6c33c3d36cf364a66783a4db7c5bc',
 })
+
+# NANO_GPT_CRS_R0_PUBLICATION: standalone experimental native component.
+EXTRA.update({
+    'source/native/nanoGPT/README.md': '2861f88a09c1c5259943758bf79ce7720956c252af5cb3f6113667d1485bfb30',
+    'source/native/nanoGPT/build.sh': '2565c14e2411ca35fd2f80570c4be572847a2be410cbd0ba859e441775b3e302',
+    'source/native/nanoGPT/include/elpis/hecs_funnel.h': 'ae876c117aac27b0ed86e0243b328dba66bdf4314054e78d75f04ee562bf15fb',
+    'source/native/nanoGPT/include/elpis/nanogpt.h': 'eb6d07468045142ad6d01479880f7dd1f5a36e2f6e04072555436eef35726b4e',
+    'source/native/nanoGPT/src/hecs_funnel.c': '27d6f5876cc0307eaeb452dbcb509629007baaa2d6f2c400cbe915176b692db5',
+    'source/native/nanoGPT/src/nanogpt.c': '3776687530d7d427d13f30b92b1f990428e9d8b47de8b83099dbd6812683dcd5',
+    'source/native/nanoGPT/tests/funnel_qual.c': 'dab67c36a32b253291134f090c3d3fa167bf1a2c5d6d591777e7fad21a9da891',
+    'source/native/nanoGPT/tests/nanogpt_qual.c': '8b486b3962347905939a3d55e33252b6c643cdd7528e0a37cbfdb652abc3ebe4',
+})
+
 def sha(b):return hashlib.sha256(b).hexdigest()
 def digest(p):return sha(p.read_bytes())
 def manifest(b):
