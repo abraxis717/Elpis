@@ -18,6 +18,42 @@ META={'ELPIS_SYSTEM.json','README.md','docs/ELPIS_MISSION.md','docs/AMENDMENT_4.
 EXTRA={'LICENSE': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4', 'LICENSES/Apache-2.0.txt': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4', 'LICENSES/DS4-MIT.txt': '4a8a1358f5b048627d71e4988de0bafd386f4988991929629e6cb9e29b7b9b2f', 'LICENSES/DeepSeek-V41-MIT.txt': 'f2c6c602815669d292889e5be8c802f2ed950653b77999b1584e8e6aed25d040', 'LICENSES/DeepSeek-recipe-MIT.txt': 'ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be', 'LICENSES/DeepSeek-tokenizer-MIT.txt': '6e4c38e1172f42fdbff13edf9a7a017679fb82b0fde415a3e8b3c31c6ed4a4e4', 'LICENSES/DeepSpec-MIT.txt': '474817ff0d848f0d44cea7f5ac0b488fe74f599f2a656476a94f215e5e4094c7', 'LICENSES/MULATTICE_MIT.txt': '1126322e2cc8d165adc4c792eeb195717de2bcc7b39be1ce77959d78e87ef685', 'LICENSES/PROVENANCE.md': '0306e9c5788fd9c26f2a66bb8e2094400461bcc1963cfbde22ef448b55981c2f', 'LICENSES/cgc/LICENSE': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4', 'LICENSES/hexaflake/LICENSE': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4', 'LICENSES/hexaflake/NOTICE': '7349216806d083f687ccb94fdba9738f20663e2fb5248084fc3e488178235ae3', 'LICENSES/hexaflake/licenses/CPython.txt': '78b12c3a81360b357002334f0e70ea0e92eebf7a9b358805c03c48484945f3bb', 'NOTICE': 'f93a26d22829b549b849ea471b46d7c1498abe6eb6e05decffba6e36994b7836', 'docs/PUBLICATION_CANDIDATE.md': '0031f3eb0eb6032879f8424e337c6432140f8822ea7be414ad3ce37faac88cfb', 'docs/provenance/CR6/NOTICE': '2a38179b5b97b3dc4e74d399b6a2c21bff330fbbff358a7ccf160b7b61da9144', 'docs/provenance/CR6/native/ECS_C/enrollment/PROVENANCE.md': '5889f74709894f697241e18c83f762039de579d75eadde1eff636bdb097d727c', 'docs/provenance/CR6/native/cgc/POOL_PROVENANCE.md': '5e0e0c753acfda140e9f8bb31918887d39e7dccf6dad7796149e86f8c8f0af6e', 'docs/provenance/CR6/native/cgc/PROVENANCE.md': '664f46f7d1017dc5128d4d00b9cad373265e0404bafead708dd459d9f268c6ae', 'docs/provenance/CR6/native/geodome/PROVENANCE.md': 'ec5661df10d5a23f53cffdb33dc4c0430786403050a8033378d2f183cc910c08', 'docs/provenance/CR6/native/geodome/scheduler/PROVENANCE.md': '1d693bdc8edeb02e1c3e40d0fbcc7ffea5d1bf80f562dc77fe00fe798ed7ef27', 'docs/provenance/CR6/native/geodome/state/PROVENANCE.md': '3d95f8559054b2d71be2f740cf89927f7031c10ff4aaf2c3ce028994212b5e3b', 'docs/provenance/CR6/native/runtime/cognitive_binding/PROVENANCE.md': '2865a7c0f50f00e2849cd22496f2b06d6f6b755e610054085cff74f9799ae9c4', 'docs/provenance/CR6/native/runtime/cognitive_transaction/ADAPTATION_PROVENANCE.md': '0820b2e55525b47706342d850a58079ac7661f4e3683a85ffac85487b9e240c4', 'docs/provenance/CR6/native/runtime/cognitive_transaction/COUPLED_PROVENANCE.md': '805cce8f0184dff3946b66ce563b1db02145f991e77b80f692c2236dce3a7564', 'docs/provenance/CR6/native/runtime/cognitive_transaction/PROVENANCE.md': 'ac75725a5a91ac8f2c57750cce401ea344357d1bbb486b94c798c2cc8c1e87b1', 'docs/provenance/CR6/native/runtime/cognitive_transaction/TRANSPORT_PROVENANCE.md': '0a15aad153e248d7c4113b14e702bd4924cf9ed2410071f335d6bd446da2f093'}
 EXTRA.update({'docs/BUILD.md': '05f5c5e89af515c9c28dfc62ff760dabc76c7b9c4649d8251f0c3a64ba72ce7a', '.github/workflows/native.yml': 'ceaf564bf1bdb6486609ee1f154c320d0cec36d585e4449ab09484c3cb8eaad9'})
 EXTRA.update({'NOTICE': 'b0ad3905c694a7283e1778b1e61f44c3b70dbf0dbaa614eca5d6805f68a69b95', 'CONTRIBUTORS.md': 'bce3894fadae513ee9d12cec4a5abb0901255ac23aa4fedc4b06890ad9dc8f47', 'LICENSES/NATIVE_PROVENANCE.md': 'd105baaa48a45dbbe4c140a81762ac43372201e59647a939432733d3fe5aa725'})
+# H_ECS_R0_PUBLICATION: standalone qualified source.
+# Not part of the pinned successor production build.
+EXTRA.update({
+    'source/native/H_ECS/README.md': 'c725b5a95b7e037ce94aaf641ddbea07b745b00f734e6c6a3cb4f2f8fd49f090',
+    'source/native/H_ECS/build.sh': 'c438d40cec42cd0a540e857043f10b235c2a18c38e0573a8f3855c9e4cbe6b88',
+    'source/native/H_ECS/docs/ARCHITECTURE.md': 'd61870e34415d4cc708e5fd97bbe03b72fba4932260638be80cb50e7aa7696fc',
+    'source/native/H_ECS/docs/QUALIFICATION.md': '65cf9eb3f7b44678732ed6cca834aacb29958a5f916a03a83a24855e8edb7def',
+    'source/native/H_ECS/docs/QUALIFICATION_SCOPE.md': '46584f88a5c3d545cc1eea8b92abe652fde4ede03d5679a9d5a41d592de44fe2',
+    'source/native/H_ECS/docs/R0_QUALIFICATION.md': 'c29277220d06aa09a929b93d01e7b35f5b9b771a0a5448fa95dccbdb3b81da29',
+    'source/native/H_ECS/docs/SOURCE_MANIFEST.sha256': '11f3fe6dfcdcff814676f9219248f5dd56453f7c626af98cefd9e936fcc77163',
+    'source/native/H_ECS/docs/TEMPORAL_FACULTIES.md': '4203c85ffcb3b9540c99c770dd48c976a3dbc6aa4bbfa68766ae4b477cabac4e',
+    'source/native/H_ECS/include/elpis/hecs.h': 'acf406c5ce612c9d792afdcc8f0710cfbac9d6b632dc2c60ecc9f2012192264f',
+    'source/native/H_ECS/include/elpis/hecs_admission.h': '1f062d0499bb6af0940a69cbd09b4e35aa19c04c73c6c799a88e8e2b5f635901',
+    'source/native/H_ECS/include/elpis/hecs_bound.h': '195d7d2bf7b297cbf99a92f58bd9e09c1bb8a658806cdbad16f6efa9452dbc01',
+    'source/native/H_ECS/include/elpis/hecs_compact.h': 'e494f5039de4108d2dd104d4d3a27179011e899aa2fa38d022bfcd765943fa2e',
+    'source/native/H_ECS/include/elpis/hecs_control.h': 'ba0d0a949fde3a1ddef8e88036f3dfd5a6f8204da94453c4a6c6833b2eec17ca',
+    'source/native/H_ECS/include/elpis/hecs_identify.h': '654bcc46f5e5d29a2dfa532087be29c122567942cf3367efe4be42b1d647fc97',
+    'source/native/H_ECS/include/elpis/hecs_prospect.h': '603c02c56f2ac904eec794cc81cf6701acf3db3237aaefba1a475eed14a5d530',
+    'source/native/H_ECS/include/elpis/hecs_publish.h': 'ee648e475d6b945c7192a22a11f242671ab13b62ed2cdfef10ee25e3d251bf29',
+    'source/native/H_ECS/include/elpis/hecs_temporal.h': 'a2143392f8260b0d864c80500b53d88e92fc88b2449c0693f5e200849dfd3284',
+    'source/native/H_ECS/src/hecs.c': '6b67d6f104c229eb6ae4d5ad6f0b9b37d147a635108c4b5de435a647960a5e39',
+    'source/native/H_ECS/src/hecs_admission.c': '20c2fdf371fac59bcf58504dc2dc0046a02d39ea04225ac103e41bbd140e870d',
+    'source/native/H_ECS/src/hecs_bound.c': 'd305475a16e525b5e71be59064df2a8b281815f41edc63edeb90921d4eca57de',
+    'source/native/H_ECS/src/hecs_control.c': '017fdea283d82f518426ac83c9498ab9b48bdd46d8350f4f43f93b35b3ff3fe6',
+    'source/native/H_ECS/src/hecs_identify.c': 'a116935983c28b5eb43e4a7254e0fbb83c50ab548e0352849e1417efc5cbe094',
+    'source/native/H_ECS/src/hecs_prospect.c': 'bf9189d9976a9260b837c45eed05f33f6a3204911e752379c2256e23f02ba024',
+    'source/native/H_ECS/src/hecs_publish.c': '398b75c95a116154c548bc2d83375c5906c76df097f12f6d5116a09bc575dff2',
+    'source/native/H_ECS/src/hecs_temporal.c': '527568d3f1d7589a9bfd21a300302ece28b3e51a69425c118077e3fb9baeac4a',
+    'source/native/H_ECS/tests/admission_qual.c': '3acd479479105690095c7e5045251ffb50a8f1b6a237fbc9e3c92bd7efdfaf6f',
+    'source/native/H_ECS/tests/bound_qual.c': 'e0c6c9947f65cdfb10419ea2d5586a1871bd13959a95093a4b1f1c6e6fcef77b',
+    'source/native/H_ECS/tests/composition_qual.c': '9ddbab3141b716ca3e31676cfe26b051682e2d8ff1236adc21bdea1c98a1acdc',
+    'source/native/H_ECS/tests/controlled_reference.c': '3797a185589dc92dafa2d702cd5baafb0d5f32fec2f9a7fa707ca9ddb9846a34',
+    'source/native/H_ECS/tests/planner_qual.c': 'ee2be8acceb4d57847341829bbf53f0ccf325f7b77aefd937b704ce95bef9536',
+    'source/native/H_ECS/tests/prospect_qual.c': '83e42e64f8e6400386581cc3bf14dbde3647c3bfdb8980505c66ca3ba8418765',
+    'source/native/H_ECS/tests/temporal_qual.c': 'd6ed6d33d0db959ef97a73da1804eb8219f6c33c3d36cf364a66783a4db7c5bc',
+})
 def sha(b):return hashlib.sha256(b).hexdigest()
 def digest(p):return sha(p.read_bytes())
 def manifest(b):
