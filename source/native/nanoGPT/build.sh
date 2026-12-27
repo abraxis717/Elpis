@@ -19,9 +19,9 @@ FLAGS=(-std=c99 "-$OPT" -Wall -Wextra -Wpedantic -Werror
 # H_ECS independently qualified production-facing objects are consumed
 # without modifying their source or manifest.
 bash "$HECS/build.sh" "$OUT/hecs" "$OPT"
-for test in funnel nanogpt; do
+for test in nanogpt; do
     "$CC" "${FLAGS[@]}" \
-        "$ROOT/src/hecs_funnel.c" "$ROOT/src/nanogpt.c" \
+        "$ROOT/src/nanogpt.c" \
         "$ROOT/tests/${test}_qual.c" "$OUT/hecs/libhecs.a" -lm \
         -o "$OUT/${test}_qual"
     "$OUT/${test}_qual"

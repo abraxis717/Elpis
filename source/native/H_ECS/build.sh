@@ -99,3 +99,33 @@ echo "OPTIMIZATION=$OPT"
 echo "COMPILER=$CC"
 echo "NATIVE_UNITS=${#OBJECTS[@]}"
 echo "QUALIFICATION_RUNNERS=${#TESTS[@]}"
+
+
+# R1B_FUNNEL_BUILD: independently owned H_ECS admission facility.
+(
+    set -euo pipefail
+    FROOT="$(cd "$(dirname "$0")" && pwd -P)"
+    FOUT="$(cd "$1" && pwd -P)"
+    FOPT="${2:-O2}"
+    FCC="${CC:-cc}"
+
+    "$FCC" -std=c99 "-$FOPT" \
+        -Wall -Wextra -Wpedantic -Werror \
+        -fno-fast-math -ffp-contract=off \
+        -I"$FROOT/include/elpis" \
+        -c "$FROOT/src/hecs_funnel.c" \
+        -o "$FOUT/hecs_funnel.o"
+
+    ar rcs "$FOUT/libhecs.a" "$FOUT/hecs_funnel.o"
+
+    "$FCC" -std=c99 "-$FOPT" \
+        -Wall -Wextra -Wpedantic -Werror \
+        -I"$FROOT/include/elpis" \
+        "$FROOT/tests/funnel_qual.c" \
+        "$FOUT/libhecs.a" -lm \
+        -o "$FOUT/funnel_qual"
+
+    "$FOUT/funnel_qual"
+
+    echo "HECS_FUNNEL_BUILD=PASS"
+)

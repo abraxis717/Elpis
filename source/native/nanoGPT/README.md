@@ -50,3 +50,13 @@ This builds and tests the isolated funnel and governor on a C99 compiler.
 A separate production export/allowlist qualification is required before
 merge or deployment. The legacy 8 GiB/DDR3 thermal/latency target remains
 unqualified.
+
+
+## R1B ownership separation
+
+The admission funnel is owned and built by `../H_ECS`.
+nanoGPT consumes that facility through the H_ECS library.
+H_ECS does not depend on nanoGPT or its weights.
+
+RuntimeCore integration and exclusive operational admission
+remain subsequent qualification gates.
