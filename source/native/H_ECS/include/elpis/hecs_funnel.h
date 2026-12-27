@@ -80,7 +80,7 @@ void hecs_funnel_init(hecs_funnel_state *state);
  * No publication/CGC mutation is allowed before admit().
  */
 hecs_funnel_status hecs_funnel_observe(
-    const hecs_funnel_state *state,
+    hecs_funnel_state *state,
     const hecs_bank_slot *slot,
     void *owner,
     hecs_funnel_sample_fn sample,

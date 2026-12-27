@@ -27,7 +27,7 @@ EXTRA.update({
     'source/native/H_ECS/docs/QUALIFICATION.md': '65cf9eb3f7b44678732ed6cca834aacb29958a5f916a03a83a24855e8edb7def',
     'source/native/H_ECS/docs/QUALIFICATION_SCOPE.md': '46584f88a5c3d545cc1eea8b92abe652fde4ede03d5679a9d5a41d592de44fe2',
     'source/native/H_ECS/docs/R0_QUALIFICATION.md': 'c29277220d06aa09a929b93d01e7b35f5b9b771a0a5448fa95dccbdb3b81da29',
-    'source/native/H_ECS/docs/SOURCE_MANIFEST.sha256': '12bae4d85b31ecd5320375882350fb10ab112d04cccea984aa39f483fcaf6017',
+    'source/native/H_ECS/docs/SOURCE_MANIFEST.sha256': '10c8920919304e71df2d2df683f8d418249741017aaf500ef4607c002344c0d7',
     'source/native/H_ECS/docs/TEMPORAL_FACULTIES.md': '4203c85ffcb3b9540c99c770dd48c976a3dbc6aa4bbfa68766ae4b477cabac4e',
     'source/native/H_ECS/include/elpis/hecs.h': 'acf406c5ce612c9d792afdcc8f0710cfbac9d6b632dc2c60ecc9f2012192264f',
     'source/native/H_ECS/include/elpis/hecs_admission.h': '1f062d0499bb6af0940a69cbd09b4e35aa19c04c73c6c799a88e8e2b5f635901',
@@ -59,11 +59,11 @@ EXTRA.update({
 EXTRA.update({
     'source/native/nanoGPT/README.md': 'a4cfd100c403dccb0a325634fdd36f724d64618a067f125bd45e3e0d180f2061',
     'source/native/nanoGPT/build.sh': 'ddc1379d2ecc7be98b90d8480b0de8d10a870b3d4ebd28be777c0a04d83767c6',
-    'source/native/H_ECS/include/elpis/hecs_funnel.h': 'ae876c117aac27b0ed86e0243b328dba66bdf4314054e78d75f04ee562bf15fb',
+    'source/native/H_ECS/include/elpis/hecs_funnel.h': '3625800f13997a45465bc46da4eb307adc8b94e6781ffc82024a4422ee3f28a7',
     'source/native/nanoGPT/include/elpis/nanogpt.h': 'eb6d07468045142ad6d01479880f7dd1f5a36e2f6e04072555436eef35726b4e',
-    'source/native/H_ECS/src/hecs_funnel.c': '27d6f5876cc0307eaeb452dbcb509629007baaa2d6f2c400cbe915176b692db5',
+    'source/native/H_ECS/src/hecs_funnel.c': '5158d0b00a33b8db28e49db9ad150f46c59ced9c171cdee022f226184264bdfb',
     'source/native/nanoGPT/src/nanogpt.c': '3776687530d7d427d13f30b92b1f990428e9d8b47de8b83099dbd6812683dcd5',
-    'source/native/H_ECS/tests/funnel_qual.c': 'dab67c36a32b253291134f090c3d3fa167bf1a2c5d6d591777e7fad21a9da891',
+    'source/native/H_ECS/tests/funnel_qual.c': '0506dc5aae57f27ac65b41c17d11d3758040a7c14784cd0491b8b6f1c750f49c',
     'source/native/nanoGPT/tests/nanogpt_qual.c': '8b486b3962347905939a3d55e33252b6c643cdd7528e0a37cbfdb652abc3ebe4',
 })
 
