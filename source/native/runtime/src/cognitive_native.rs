@@ -22,13 +22,24 @@ pub enum ResidencyDomain { Ram, Device, Storage }
 pub struct ResidencyPlan {pub component_bytes:u64,pub session_bytes:u64,pub context_bytes:u64,pub total_bytes:u64}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct ResidencyInfo {pub plan:ResidencyPlan,pub ceiling_bytes:u64,pub tier:ResidencyTier,pub domain:ResidencyDomain,pub turn_hold:bool,pub transaction_open:bool}
-// x86-64 layout of the exact CR5-P7B native archive, width 3. No allocation.
-// Independent native layout and varied-capacity constructor parity are qualification gates.
-// This is component payload, not allocator overhead, RSS, or a portable serialization.
-pub fn residency_component_bytes(cells:u32,records:u32,links:u32)->NativeResult<u64>{
-    if !cfg!(all(target_os="linux",target_arch="x86_64",target_pointer_width="64")){return Err(RESIDENCY_UNSUPPORTED);}
-    if !(1..=1024).contains(&cells)||!(1..=1024).contains(&records)||!(1..=4096).contains(&links){return Err(INVALID);}
-    Ok(19_609_534+16_253*u64::from(cells)+400*u64::from(records)+160*u64::from(links))
+
+// Native ABI-derived component payload, width 3.
+// Allocation-free. Session and Context charged separately.
+// Constructor statistics remain the independent parity gate.
+pub fn residency_component_bytes(
+    cells:u32,records:u32,links:u32
+)->NativeResult<u64>{
+    if !(1..=1024).contains(&cells)||
+       !(1..=1024).contains(&records)||
+       !(1..=4096).contains(&links){
+        return Err(INVALID);
+    }
+
+    let bytes:usize=output(|o|unsafe{
+        ct_residency_payload_plan(cells,records,links,3,o)
+    })?;
+
+    u64::try_from(bytes).map_err(|_|RESIDENCY_LIMIT)
 }
 #[repr(C)]
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -91,6 +102,7 @@ impl Context {
 #[link(name="cr5_production",kind="static")]
 #[link(name="m")]
 extern "C" {
+    fn ct_residency_payload_plan(cells:u32,records:u32,links:u32,width:u32,out:*mut usize)->i32;
     fn ct_create_borrowed(ctx:*mut c_void,cells:u32,records:u32,links:u32,width:u32,out:*mut *mut c_void)->i32;
     fn ct_destroy(r:*mut c_void);
     fn ct_coordinate(r:*const c_void,out:*mut Coordinate)->i32;
@@ -193,4 +205,317 @@ impl Core {
     pub fn cognitive_abort(&mut self)->NativeResult<()>{let p=self.cr5_prod.as_mut().ok_or(INVALID)?;let token=p.token.ok_or(TOKEN)?;rc(unsafe{ct_abort(p.handle,token)})?;p.token=None;Ok(())}
     pub fn cognitive_read(&mut self,code:u32)->NativeResult<CellImage>{self.cognitive_call(|r,_|{let c=output(|o|unsafe{ct_coordinate(r,o)})?;let mut row=[0.;3];let mut slow=[0.;120];let mut fast=[0.;120];let locator=output(|o|unsafe{ct_read(r,&c,code,row.as_mut_ptr(),3,slow.as_mut_ptr(),fast.as_mut_ptr(),o)})?;Ok(CellImage{row,slow,fast,locator})})}
     pub fn cognitive_lookup(&mut self,k:&Key)->NativeResult<Answer>{self.cognitive_call(|r,_|{let c=output(|o|unsafe{ct_coordinate(r,o)})?;output(|o|unsafe{ct_lookup(r,&c,k,o)})})}
+}
+
+#[cfg(test)]
+mod r1d_portable_residency_qual {
+    use super::*;
+
+    fn core()->Core {
+        let mut c=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[0;32],
+            operator_label:[1;32],
+            runtime_label:[2;32],
+        }).unwrap();
+
+        c.open().unwrap();
+        c
+    }
+
+    #[test]
+    fn r1d_native_constructor_parity() {
+        let arms=[
+            (1,1,1),
+            (2,3,7),
+            (7,16,31),
+            (16,64,127),
+            (31,128,256),
+            (64,256,512),
+            (127,512,1024),
+            (256,1024,4096),
+            (512,512,2048),
+            (1024,1024,4096),
+            (1024,1,1),
+            (1,1024,4096),
+        ];
+
+        for (cells,records,links) in arms {
+            let mut c=core();
+
+            let plan=c.cognitive_residency_plan(
+                cells,records,links
+            ).unwrap();
+
+            assert_eq!(
+                plan.total_bytes,
+                plan.component_bytes+
+                plan.session_bytes+
+                plan.context_bytes
+            );
+
+            assert!(plan.total_bytes<=RESIDENCY_MAX_BYTES);
+
+            // One byte below the exact admission ceiling.
+            assert_eq!(
+                c.cognitive_attach_resident(
+                    cells,records,links,
+                    ResidencyTier::Warm,
+                    ResidencyDomain::Ram,
+                    plan.total_bytes-1
+                ),
+                Err(RESIDENCY_LIMIT)
+            );
+
+            assert!(c.cr5_prod.is_none());
+
+            // Absolute ceiling cannot be exceeded.
+            assert_eq!(
+                c.cognitive_attach_resident(
+                    cells,records,links,
+                    ResidencyTier::Warm,
+                    ResidencyDomain::Ram,
+                    RESIDENCY_MAX_BYTES+1
+                ),
+                Err(RESIDENCY_LIMIT)
+            );
+
+            assert!(c.cr5_prod.is_none());
+
+            // No storage-backed residency.
+            assert_eq!(
+                c.cognitive_attach_resident(
+                    cells,records,links,
+                    ResidencyTier::Warm,
+                    ResidencyDomain::Storage,
+                    plan.total_bytes
+                ),
+                Err(RESIDENCY_UNSUPPORTED)
+            );
+
+            assert!(c.cr5_prod.is_none());
+
+            // Exact budget must succeed.
+            c.cognitive_attach_resident(
+                cells,records,links,
+                ResidencyTier::Warm,
+                ResidencyDomain::Ram,
+                plan.total_bytes
+            ).unwrap();
+
+            let actual=c.cognitive_stats().unwrap();
+            let resident=c.cognitive_residency().unwrap();
+
+            assert_eq!(
+                actual.component_payload as u64,
+                plan.component_bytes
+            );
+
+            assert_eq!(resident.plan,plan);
+            assert_eq!(resident.ceiling_bytes,plan.total_bytes);
+            assert_eq!(actual.physical,0);
+            assert_eq!(actual.adaptive,0);
+            assert_eq!(actual.records,0);
+            assert_eq!(actual.links,0);
+
+            let coordinate=c.cognitive_coordinate().unwrap();
+
+            assert_ne!(coordinate.store_instance,0);
+
+            let historical=
+                19_609_534+
+                16_253*u64::from(cells)+
+                400*u64::from(records)+
+                160*u64::from(links);
+
+            // The historical Linux formula is diagnostic,
+            // not an admission authority on another ABI.
+            println!(
+                "CELLS={} RECORDS={} LINKS={} \
+                 PLAN={} ACTUAL={} SESSION={} CONTEXT={} \
+                 TOTAL={} HISTORICAL_DELTA={}",
+                cells,records,links,
+                plan.component_bytes,
+                actual.component_payload,
+                plan.session_bytes,
+                plan.context_bytes,
+                plan.total_bytes,
+                i128::from(plan.component_bytes)-
+                i128::from(historical)
+            );
+
+            let _=c.close();
+        }
+
+        println!("NATIVE_CONSTRUCTOR_ARMS=12");
+        println!("EXACT_CEILING_ADMISSION=PASS");
+        println!("UNDER_CEILING_DENIAL=PASS");
+        println!("ABSOLUTE_CEILING_DENIAL=PASS");
+        println!("STORAGE_RESIDENCY_DENIAL=PASS");
+        println!("COMPLETE_NATIVE_PAYLOAD_PARITY=PASS");
+    }
+
+    #[test]
+    fn r1d_invalid_capacity_denial() {
+        for (cells,records,links) in [
+            (0,1,1),
+            (1,0,1),
+            (1,1,0),
+            (1025,1,1),
+            (1,1025,1),
+            (1,1,4097),
+            (u32::MAX,1,1),
+            (1,u32::MAX,1),
+            (1,1,u32::MAX),
+        ] {
+            assert_eq!(
+                residency_component_bytes(
+                    cells,records,links
+                ),
+                Err(INVALID)
+            );
+        }
+
+        let mut sentinel=1234567usize;
+
+        let status=unsafe{
+            ct_residency_payload_plan(
+                0,1,1,3,&mut sentinel
+            )
+        };
+
+        assert_ne!(status,0);
+        assert_eq!(sentinel,1234567);
+
+        let status=unsafe{
+            ct_residency_payload_plan(
+                1,1,1,0,&mut sentinel
+            )
+        };
+
+        assert_ne!(status,0);
+        assert_eq!(sentinel,1234567);
+
+        let status=unsafe{
+            ct_residency_payload_plan(
+                1,1,1,3,std::ptr::null_mut()
+            )
+        };
+
+        assert_ne!(status,0);
+
+        println!("INVALID_CAPACITY_DENIAL=PASS");
+        println!("FAILED_OUTPUT_CONSERVATION=PASS");
+        println!("NULL_OUTPUT_DENIAL=PASS");
+    }
+
+    #[test]
+    fn r1d_preflight_determinism() {
+        let first=residency_component_bytes(
+            1024,1024,4096
+        ).unwrap();
+
+        for _ in 0..10000 {
+            assert_eq!(
+                residency_component_bytes(
+                    1024,1024,4096
+                ).unwrap(),
+                first
+            );
+        }
+
+        println!("PREFLIGHT_REPETITIONS=10000");
+        println!("PREFLIGHT_DETERMINISM=PASS");
+    }
+}
+
+#[cfg(test)]
+mod r1d_kernel_entropy_qual {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn r1d_real_kernel_nonce_lineage() {
+        let mut lineages=BTreeSet::new();
+        let mut instances=BTreeSet::new();
+
+        for _ in 0..32 {
+            let mut c=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[0;32],
+                operator_label:[1;32],
+                runtime_label:[2;32],
+            }).unwrap();
+
+            c.open().unwrap();
+
+            c.cognitive_attach(1,1,1).unwrap();
+
+            let coordinate=c.cognitive_coordinate().unwrap();
+
+            assert_ne!(coordinate.session,[0;32]);
+            assert_ne!(coordinate.instance,0);
+
+            assert!(lineages.insert(coordinate.session));
+            assert!(instances.insert(coordinate.instance));
+
+            let _=c.close();
+        }
+
+        assert_eq!(lineages.len(),32);
+        assert_eq!(instances.len(),32);
+
+        println!("KERNEL_BACKED_SESSION_ARMS=32");
+        println!("DISTINCT_SESSION_LINEAGES=32");
+        println!("DISTINCT_SESSION_INSTANCES=32");
+        println!("KERNEL_ENTROPY_SESSION_QUAL=PASS");
+    }
+}
+
+#[cfg(test)]
+mod r1d_sanitizer_residency_qual {
+    use super::*;
+
+    #[test]
+    fn r1d_cartesian_residency() {
+        let mut arms=0usize;
+
+        for cells in [1,2,7,16,31,64,127,256,512,1024] {
+            for records in [1,3,16,64,128,256,512,1024] {
+                for links in [1,7,31,127,256,512,1024,2048,4096] {
+
+                    let a=residency_component_bytes(
+                        cells,records,links
+                    ).unwrap();
+
+                    let b=residency_component_bytes(
+                        cells,records,links
+                    ).unwrap();
+
+                    assert_eq!(a,b);
+                    assert!(a>0);
+                    assert!(a<=RESIDENCY_MAX_BYTES);
+
+                    #[cfg(all(
+                        target_arch="x86_64",
+                        target_os="macos"
+                    ))]
+                    assert_eq!(
+                        a,
+                        19_609_534+
+                        16_253*u64::from(cells)+
+                        400*u64::from(records)+
+                        160*u64::from(links)
+                    );
+
+                    arms+=1;
+                }
+            }
+        }
+
+        assert_eq!(arms,720);
+
+        println!("CARTESIAN_RESIDENCY_ARMS={}",arms);
+        println!("CARTESIAN_RESIDENCY=PASS");
+    }
 }

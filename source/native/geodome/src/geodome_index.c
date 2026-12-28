@@ -89,3 +89,48 @@ gd_status gd_arc_endpoints(const gd_index *g,uint32_t arc,uint32_t *u,uint32_t *
 static gd_status span(const gd_index *g,uint32_t d,uint32_t c,uint32_t *lo,uint32_t *hi){if(!g||d>GD_DEPTH||c>=gd_pow7(d))return GD_RANGE;uint32_t p=gd_pow7(GD_DEPTH-d);*lo=lower32(g->sorted,GD_VERTICES,c*p);*hi=lower32(g->sorted,GD_VERTICES,(c+1)*p);return GD_OK;}
 gd_status gd_prefix_count(const gd_index *g,uint32_t d,uint32_t c,uint32_t *n){uint32_t l,h;if(!n||span(g,d,c,&l,&h)!=GD_OK)return GD_RANGE;*n=h-l;return GD_OK;}
 gd_status gd_prefix_page(const gd_index *g,uint32_t d,uint32_t c,uint32_t off,uint32_t limit,uint32_t *out,uint32_t *n){uint32_t l,h;if(!out||!n||!limit||limit>GD_PAGE_MAX||span(g,d,c,&l,&h)!=GD_OK||off>h-l)return GD_RANGE;uint32_t k=h-l-off;if(k>limit)k=limit;for(uint32_t i=0;i<k;i++)out[i]=g->inverse[g->sorted[l+off+i]];*n=k;return GD_OK;}
+
+#include <stdint.h>
+#include <stddef.h>
+
+static int r1d_add(size_t *total,size_t value)
+{
+    if(value>SIZE_MAX-*total)return 0;
+    *total+=value;
+    return 1;
+}
+
+static int r1d_array(size_t *total,size_t count,size_t width)
+{
+    if(width && count>SIZE_MAX/width)return 0;
+    return r1d_add(total,count*width);
+}
+
+/* Native index payload; no index construction required. */
+int ct_index_payload_plan(size_t *out)
+{
+    if(!out)return 0;
+
+    size_t total=sizeof(gd_index);
+
+    if(!r1d_array(&total,GD_VERTICES,
+                  3*sizeof(((gd_index*)0)->xyz[0]))||
+       !r1d_array(&total,GD_FACES,
+                  3*sizeof(((gd_index*)0)->faces[0]))||
+       !r1d_array(&total,GD_VERTICES,
+                  sizeof(((gd_index*)0)->codes[0]))||
+       !r1d_array(&total,GD_CAPACITY,
+                  sizeof(((gd_index*)0)->inverse[0]))||
+       !r1d_array(&total,GD_VERTICES,
+                  sizeof(((gd_index*)0)->sorted[0]))||
+       !r1d_array(&total,GD_EDGES,
+                  sizeof(((gd_index*)0)->edges[0]))||
+       !r1d_array(&total,GD_VERTICES,
+                  6*sizeof(((gd_index*)0)->neighbors[0]))||
+       !r1d_array(&total,GD_VERTICES,
+                  sizeof(((gd_index*)0)->degrees[0])))
+        return 0;
+
+    *out=total;
+    return 1;
+}

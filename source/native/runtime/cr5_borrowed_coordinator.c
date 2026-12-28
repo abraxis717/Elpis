@@ -287,3 +287,63 @@ int ct_read(const ct_runtime *r,const eve_coordinate *e,uint32_t code,double *ro
     rc=gds_read(v.state,&g,tmp,width);if(rc)return rc;rc=cgp_copy_bank(v.pool,&c,CGR_SLOW,s);if(rc)return rc;rc=cgp_copy_bank(v.pool,&c,CGR_FAST,f);if(rc)return rc;
     memcpy(row,tmp,width*sizeof(double));memcpy(slow,s,sizeof s);memcpy(fast,f,sizeof f);*loc=l;return 0;
 }
+
+#include <stdint.h>
+#include <stddef.h>
+
+static int r1d_add(size_t *total,size_t value)
+{
+    if(value>SIZE_MAX-*total)return 0;
+    *total+=value;
+    return 1;
+}
+
+
+extern int ct_pool_payload_plan(uint32_t,size_t*);
+extern int ct_state_payload_plan(uint32_t,uint32_t,size_t*);
+extern int ct_evidence_payload_plan(uint32_t,uint32_t,size_t*);
+extern int ct_index_payload_plan(size_t*);
+extern int ct_scheduler_payload_plan(uint32_t,uint32_t,size_t*);
+
+/*
+ * Borrowed RuntimeCore component payload.
+ * Session and Rust Context are charged separately by Rust.
+ * No allocation, callbacks, session access or state mutation.
+ */
+int ct_residency_payload_plan(
+    uint32_t cells,uint32_t records,uint32_t links,
+    uint32_t width,size_t *out)
+{
+    if(!out||!cells||cells>1024||
+       !records||records>EVE_MAX_RECORDS||
+       !links||links>EVE_MAX_LINKS||
+       !width||width>GDS_MAX_WIDTH)
+        return CT_INVALID;
+
+    size_t total=sizeof(ct_runtime);
+    size_t index=0,state=0,pool=0,evidence=0,scheduler=0;
+
+    if(!ct_index_payload_plan(&index)||
+       !ct_state_payload_plan(width,cells,&state)||
+       !ct_pool_payload_plan(cells,&pool)||
+       !ct_evidence_payload_plan(records,links,&evidence))
+        return CT_INVALID;
+
+    if(width==3 &&
+       !ct_scheduler_payload_plan(cells,width,&scheduler))
+        return CT_INVALID;
+
+    if(!r1d_add(&total,index)||
+       !r1d_add(&total,evidence)||
+       !r1d_add(&total,scheduler))
+        return CT_INVARIANT;
+
+    for(unsigned i=0;i<2;i++){
+        if(!r1d_add(&total,state)||
+           !r1d_add(&total,pool))
+            return CT_INVARIANT;
+    }
+
+    *out=total;
+    return 0;
+}

@@ -72,3 +72,49 @@ gsc_rc gsc_workspace_bind(gsc_workspace *w,gds_state *st,const gd_index *idx,con
     w->bound=1;*out=s;return GSC_OK;
 fail:(void)gsc_workspace_clear(w);return rc;
 }
+
+#include <stdint.h>
+#include <stddef.h>
+
+static int r1d_add(size_t *total,size_t value)
+{
+    if(value>SIZE_MAX-*total)return 0;
+    *total+=value;
+    return 1;
+}
+
+static int r1d_array(size_t *total,size_t count,size_t width)
+{
+    if(width && count>SIZE_MAX/width)return 0;
+    return r1d_add(total,count*width);
+}
+
+/* Native reusable transport workspace payload. */
+int ct_scheduler_payload_plan(
+    uint32_t capacity,uint32_t width,size_t *out)
+{
+    if(!out||!capacity||capacity>GSC_MAX_ENROLLED||
+       !width||width>GDS_MAX_WIDTH)return 0;
+
+    size_t n=capacity;
+    if(n>SIZE_MAX/6)return 0;
+
+    size_t m=6*n;
+    size_t total=sizeof(gsc_workspace);
+
+    if(!r1d_array(&total,n,sizeof(gds_handle))||
+       !r1d_array(&total,n,sizeof(gds_handle))||
+       !r1d_array(&total,m,sizeof(edge))||
+       !r1d_array(&total,n,sizeof(links))||
+       !r1d_array(&total,n,sizeof(uint32_t))||
+       !r1d_array(&total,n,1)||
+       !r1d_array(&total,m,1)||
+       !r1d_array(&total,n,width*sizeof(double))||
+       !r1d_array(&total,m,width*sizeof(double)))
+        return 0;
+
+    if(total>GSC_PAYLOAD_LIMIT)return 0;
+
+    *out=total;
+    return 1;
+}

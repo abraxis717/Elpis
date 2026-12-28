@@ -42,35 +42,105 @@ pub mod domain {
 /// The process-unique instance number of the next session (never 0, never reused in a process).
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 
-#[cfg(not(test))]
+
+// Platform-specific kernel entropy is confined to this boundary.
+// No files, heap allocations, persistent state or external crates.
+
+#[cfg(all(not(test), target_os="linux"))]
 extern "C" {
-    fn getrandom(buf: *mut u8, len: usize, flags: u32) -> isize;
+    fn getrandom(
+        buf:*mut u8,len:usize,flags:u32
+    )->isize;
 }
 
-/// Fill `out` from the kernel's random source (getrandom(2): a system call, no file).
-fn draw_nonce(out: &mut Digest) -> Result<(), Code> {
+#[cfg(all(not(test), target_os="macos"))]
+extern "C" {
+    fn getentropy(buf:*mut u8,len:usize)->i32;
+}
+
+#[cfg(all(not(test), target_os="linux"))]
+fn kernel_nonce(out:&mut Digest)->Result<(),Code>{
+    let mut filled=0usize;
+
+    while filled<out.len(){
+        let remaining=out.len()-filled;
+
+        // SAFETY: the destination covers remaining bytes.
+        let n=unsafe{
+            getrandom(
+                out.as_mut_ptr().add(filled),
+                remaining,0
+            )
+        };
+
+        if n<=0 || n as usize>remaining {
+            return Err(Code::EntropyUnavailable);
+        }
+
+        filled+=n as usize;
+    }
+
+    Ok(())
+}
+
+#[cfg(all(not(test), target_os="macos"))]
+fn kernel_nonce(out:&mut Digest)->Result<(),Code>{
+    // getentropy accepts at most 256 bytes per invocation.
+    // Digest is 32 bytes; retain a bounded explicit check.
+    if out.len()>256 {
+        return Err(Code::EntropyUnavailable);
+    }
+
+    // SAFETY: out is writable for exactly out.len() bytes.
+    let status=unsafe{
+        getentropy(out.as_mut_ptr(),out.len())
+    };
+
+    if status!=0 {
+        return Err(Code::EntropyUnavailable);
+    }
+
+    Ok(())
+}
+
+// Unsupported platforms fail closed rather than silently
+// substituting clocks, counters or weak entropy.
+#[cfg(all(
+    not(test),
+    not(any(target_os="linux",target_os="macos"))
+))]
+fn kernel_nonce(_out:&mut Digest)->Result<(),Code>{
+    Err(Code::EntropyUnavailable)
+}
+
+/// Fill out from the kernel's random source, without storage.
+fn draw_nonce(out:&mut Digest)->Result<(),Code>{
     #[cfg(test)]
     {
         use std::sync::atomic::AtomicU64 as A;
-        static DRAWN: A = A::new(0x5eed);
-        let n = DRAWN.fetch_add(1, Ordering::Relaxed);
-        *out = sha256::digest(&[b"test-nonce", &n.to_le_bytes()]);
+        static DRAWN:A=A::new(0x5eed);
+        let n=DRAWN.fetch_add(1,Ordering::Relaxed);
+
+        *out=sha256::digest(
+            &[b"test-nonce",&n.to_le_bytes()]
+        );
+
         Ok(())
     }
+
     #[cfg(not(test))]
     {
-        let mut filled = 0usize;
-        while filled < out.len() {
-            // SAFETY: writes at most out.len() - filled bytes into `out`.
-            let n = unsafe { getrandom(out.as_mut_ptr().add(filled), out.len() - filled, 0) };
-            if n <= 0 {
-                return Err(Code::EntropyUnavailable);
-            }
-            filled += n as usize;
-        }
-        if *out == ZERO {
+        // Publish only a complete successful nonce.
+        let mut pending=ZERO;
+
+        kernel_nonce(&mut pending)?;
+
+        if pending==ZERO {
             return Err(Code::EntropyUnavailable);
         }
+
+        *out=pending;
+
         Ok(())
     }
 }

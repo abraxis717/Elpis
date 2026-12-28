@@ -13,7 +13,58 @@ rm -f "$OUT/libcr5_production.a"; ar rcs "$OUT/libcr5_production.a" "${objects[@
 python3 -I -B - "$OUT/libcr5_production.a" <<'PY'
 import subprocess,sys,collections
 p=sys.argv[1]; text=subprocess.check_output(['nm','-g',p],text=True)
+
+def normalize_symbols(rows):
+    # Detect the C ABI symbol convention from the archive,
+    # not from the operating system running the validator.
+    names={r[-1] for r in rows}
+
+    plain='ct_create_borrowed' in names
+    prefixed='_ct_create_borrowed' in names
+
+    assert plain != prefixed, 'ambiguous C symbol ABI'
+
+    normalized=[]
+
+    for row in rows:
+        row=list(row)
+
+        if prefixed and row[-1].startswith('_'):
+            row[-1]=row[-1][1:]
+
+        normalized.append(row)
+
+    return normalized
+
+def object_members(members):
+    # Exact archive metadata names only.
+    # Unknown entries remain subject to validation.
+    metadata={
+        '/',
+        '//',
+        '/SYM64/',
+        '__.SYMDEF',
+        '__.SYMDEF SORTED',
+        '__.SYMDEF_64',
+        '__.SYMDEF_64 SORTED',
+    }
+
+    return [
+        name for name in members
+        if name not in metadata
+    ]
+
+def validate_members(members):
+    objects=object_members(members)
+
+    assert len(objects)==13, objects
+    assert len(set(objects))==13, 'duplicate archive member'
+    assert all(n.endswith('.o') for n in objects), objects
+
+    return objects
+
 rows=[l.split() for l in text.splitlines() if l.strip() and not l.endswith(':')]
+rows=normalize_symbols(rows)
 assert not any('elpis_ecs_c_session_' in l for l in text.splitlines()),'unmapped session reference'
 refs={r[-1] for r in rows if r[-2]=='U' and r[-1].startswith('cr5_session_')}
 expected={'cr5_session_'+n for n in ('check_evidence','entity_at','entity_find','next_entity_id','read_coordinate','create','destroy','transition')}
@@ -21,6 +72,8 @@ assert refs==expected,refs
 owners=collections.Counter(r[-1] for r in rows if r[-2] in ('T','D','B','R'))
 assert all(owners[n]==1 for n in expected|{'ct_create_borrowed','ct_commit','eve_commit','gds_create','cgp_create','gsc_create','gsc_workspace_reserve','ct_budget_start','ct_budget_end','ct_budget_open','ct_budget_usage'})
 assert not any('probe' in n or n.startswith('cr5_retained_') for n in owners)
-assert len(subprocess.check_output(['ar','t',p],text=True).splitlines())==13
+members=subprocess.check_output(['ar','t',p],text=True).splitlines()
+objects=validate_members(members)
+print('PROD_ARCHIVE_METADATA_ENTRIES='+str(len(members)-len(objects)))
 print('PROD_NATIVE_TRANSLATION_UNITS=13\nPROD_CAPABILITY_SYMBOL_OWNERSHIP=PASS\nPROD_TEST_PROBE_SYMBOLS=0\nPROD_STRICT_ARCHIVE=PASS')
 PY

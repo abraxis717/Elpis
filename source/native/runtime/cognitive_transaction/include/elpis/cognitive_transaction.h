@@ -13,6 +13,7 @@ typedef struct ct_runtime ct_runtime;
 enum { CT_INVALID=300,CT_BUSY=301,CT_TOKEN=302,CT_POISONED=303,CT_STALE=304,CT_INVARIANT=305,CT_AUTHORITY=306,CT_MODE=307,CT_FUEL=308 };
 typedef struct { uint32_t cells,records,links,width; elpis_ecs_c_session_config session; } ct_config;
 typedef struct { uint32_t physical,adaptive,records,links,open,poisoned; size_t component_payload; } ct_stats;
+int ct_residency_payload_plan(uint32_t cells,uint32_t records,uint32_t links,uint32_t width,size_t *out);
 int ct_create(const ct_config *cfg,ct_runtime **out);
 void ct_destroy(ct_runtime *r);
 int ct_coordinate(const ct_runtime *r,eve_coordinate *out);
