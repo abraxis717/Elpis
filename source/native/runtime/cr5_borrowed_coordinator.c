@@ -1,3 +1,4 @@
+#include "hecs_typed_admission.h"
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "borrowed.h"
 #include "reusable_scheduler.h"
@@ -19,6 +20,8 @@ typedef struct {
 } tb_ledger;
 
 struct ct_runtime {
+    hecs_funnel_state admission;
+
     gd_index *index; elpis_ecs_c_session *session; eve_store *evidence;
     gds_state *state[2]; cgp_pool *pool[2];
     gsc_workspace *transport_workspace;
@@ -90,6 +93,9 @@ static int create_common(const ct_config *c,elpis_ecs_c_session *borrow,ct_runti
         rc=gsc_workspace_reserve(c->cells,c->width,&r->transport_workspace);if(rc)goto fail;
         r->payload+=gsc_workspace_bytes(r->transport_workspace);
     }
+    r->admission.revision=1u;
+    r->admission.mode=HECS_FUNNEL_HOLD;
+    r->admission.busy=0u;
     *out=r;return 0;
 fail:ct_destroy(r);return rc;
 }
@@ -123,10 +129,41 @@ int ct_begin(ct_runtime *r,const eve_coordinate *e,uint64_t *out){
     int rc=tb_charge(r,(ct_turn_budget){.v={[TB_TX]=1}});if(rc)return rc;
     rc=current(r,e);if(rc)return rc;
     uint64_t t;rc=eve_begin(r->evidence,e,&t);if(rc)return rc;
-    unsigned j=r->live^1u;
-    if(!ct_gds_copy(r->state[j],r->state[r->live])||!ct_cgp_copy(r->pool[j],r->pool[r->live])){(void)eve_abort(r->evidence,t);return CT_INVARIANT;}
     r->borrowed_pin=e->session;r->token=t;r->failed=0;r->mode=0;*out=t;return 0;
 }
+
+/*
+ * Transaction-local materialization state.
+ * No additional allocation or persistent component.
+ */
+#define CT_SHADOW_READY UINT32_C(0x80000000)
+
+static uint32_t ct_operation_mode(const ct_runtime *r)
+{
+    return r->mode & ~CT_SHADOW_READY;
+}
+
+static void ct_operation_mode_set(ct_runtime *r,uint32_t mode)
+{
+    r->mode=(r->mode & CT_SHADOW_READY)|mode;
+}
+
+static int ct_prepare_shadow(ct_runtime *r)
+{
+    if(r->mode & CT_SHADOW_READY)return 0;
+
+    unsigned j=r->live^1u;
+
+    if(!ct_gds_copy(r->state[j],r->state[r->live]) ||
+       !ct_cgp_copy(r->pool[j],r->pool[r->live])){
+        r->failed=1;
+        return CT_INVARIANT;
+    }
+
+    r->mode|=CT_SHADOW_READY;
+    return 0;
+}
+
 static int active(ct_runtime *r,uint64_t t){
     if(!r)return CT_INVALID;
     if(!t||t!=r->token)return CT_TOKEN;
@@ -144,10 +181,11 @@ static int active(ct_runtime *r,uint64_t t){
 static int poison(ct_runtime *r,int rc){if(rc)r->failed=1;return rc;}
 int ct_enroll(ct_runtime *r,uint64_t t,uint32_t code,const double *row,const double *initial,const eve_record *rec){
     int rc=active(r,t);if(rc)return rc;
-    if(r->mode>=2)return poison(r,CT_MODE);
-    r->mode=1;
+    if(ct_operation_mode(r)>=2)return poison(r,CT_MODE);
+    ct_operation_mode_set(r,1);
     rc=tb_admit(r,rec);if(rc)return poison(r,rc);
     if(!row||!initial||!rec)return poison(r,CT_INVALID);
+    rc=ct_prepare_shadow(r);if(rc)return poison(r,rc);
     unsigned j=r->live^1u;uint32_t vertex;gds_handle g;cgp_handle c;eve_locator loc;
     rc=gd_resolve_code(r->index,code,&vertex);if(rc)return poison(r,rc);
     rc=gds_acquire(r->state[j],vertex,&g);if(rc)return poison(r,rc);
@@ -158,9 +196,10 @@ int ct_enroll(ct_runtime *r,uint64_t t,uint32_t code,const double *row,const dou
 }
 int ct_attach(ct_runtime *r,uint64_t t,uint32_t code,const eve_record *rec){
     int rc=active(r,t);if(rc)return rc;
-    if(r->mode>=2)return poison(r,CT_MODE);
-    r->mode=1;
+    if(ct_operation_mode(r)>=2)return poison(r,CT_MODE);
+    ct_operation_mode_set(r,1);
     rc=tb_admit(r,rec);if(rc)return poison(r,rc);
+    rc=ct_prepare_shadow(r);if(rc)return poison(r,rc);
     cb_view v=view(r,r->live^1u);eve_locator l;rc=cb_locator(&v,code,&l);if(rc)return poison(r,rc);
     return poison(r,cb_admit(&v,t,rec,&l));
 }
@@ -183,11 +222,11 @@ int ct_support_digest(const double *x,const double *y,uint8_t out[32]){
 }
 int ct_adapt(ct_runtime *r,uint64_t t,uint32_t code,const eve_key *key,const uint8_t id[32],const double *x,const double *y){
     int rc=active(r,t);if(rc)return rc;
-    if(r->mode)return poison(r,CT_MODE);
+    if(ct_operation_mode(r))return poison(r,CT_MODE);
     if(!key||!id||!x||!y)return poison(r,CT_INVALID);
     rc=tb_charge(r,(ct_turn_budget){.v={[TB_EPISODES]=1,[TB_ROWS]=CGR_SUPPORT,[TB_STEPS]=CGR_STEPS}});if(rc)return poison(r,rc);
     uint8_t digest[32];rc=ct_support_digest(x,y,digest);if(rc)return poison(r,rc);
-    cb_view live=view(r,r->live),stage=view(r,r->live^1u);
+    cb_view live=view(r,r->live);
     eve_coordinate c;eve_locator old,next;eve_answer a;
     rc=eve_coordinate_read(r->evidence,&c);if(rc)return poison(r,rc);
     rc=cb_locator(&live,code,&old);if(rc)return poison(r,rc);
@@ -202,6 +241,8 @@ int ct_adapt(ct_runtime *r,uint64_t t,uint32_t code,const eve_key *key,const uin
         offset+=n;
     }
     if(found!=1)return poison(r,CT_AUTHORITY);
+    rc=ct_prepare_shadow(r);if(rc)return poison(r,rc);
+    cb_view stage=view(r,r->live^1u);
     rc=cb_validate(&stage,&old);if(rc)return poison(r,rc);
     cgp_handle handle;rc=cgp_handle_of(stage.pool,old.vertex,&handle);if(rc)return poison(r,rc);
     rc=cgp_begin(r->pool[r->live^1u],&handle);if(rc)return poison(r,rc);
@@ -215,7 +256,7 @@ int ct_adapt(ct_runtime *r,uint64_t t,uint32_t code,const eve_key *key,const uin
     rc=cgp_commit(r->pool[r->live^1u],&handle);if(rc)return poison(r,rc);
     rc=cb_locator(&stage,code,&next);if(rc)return poison(r,rc);
     rc=ct_eve_rebind(r->evidence,t,&old,&next);if(rc)return poison(r,rc);
-    r->mode=2;return 0;
+    ct_operation_mode_set(r,2);return 0;
 }
 typedef struct {const cgp_pool *pool;uint32_t mode;} ct_transport_context;
 static int ct_message(void *opaque,uint32_t arc,uint32_t u,uint32_t v,const double *row,uint32_t w,double *out){
@@ -237,12 +278,13 @@ int ct_propagate(ct_runtime *r,uint64_t t,const uint32_t *codes,uint32_t n,
                  const uint32_t *arcs,uint32_t m,const uint32_t *seeds,uint32_t ns,
                  gsc_limits limits,uint32_t mode,gsc_stats *out){
     int rc=active(r,t);if(rc)return rc;
-    if(r->mode && (r->mode!=2 || mode!=CT_TRANSPORT_CGC))return poison(r,CT_MODE);
+    if(ct_operation_mode(r) && (ct_operation_mode(r)!=2 || mode!=CT_TRANSPORT_CGC))return poison(r,CT_MODE);
     if(!codes||!seeds||!out||!n||n>GSC_MAX_ENROLLED||!ns||ns>n||m>6*n||(!arcs&&m)||r->width!=3||mode>CT_TRANSPORT_CGC)return poison(r,CT_INVALID);
     if(r->ledger.open){
         if(!limits.max_active||limits.max_active>GSC_MAX_ENROLLED||!limits.max_rounds||limits.max_rounds>GSC_MAX_ROUNDS||!limits.max_visits||limits.max_visits>GSC_MAX_VISITS)return poison(r,CT_FUEL);
         rc=tb_charge(r,(ct_turn_budget){.v={[TB_PANEL]=n,[TB_ARCS]=m,[TB_SEEDS]=ns,[TB_ROUNDS]=limits.max_rounds,[TB_VISITS]=limits.max_visits,[TB_ACTIVE_ROUNDS]=(uint64_t)limits.max_active*limits.max_rounds}});if(rc)return poison(r,rc);
     }
+    rc=ct_prepare_shadow(r);if(rc)return poison(r,rc);
     unsigned j=r->live^1u;cb_view v=view(r,j);
     gds_handle hs[GSC_MAX_ENROLLED];uint32_t vertices[GSC_MAX_ENROLLED];
     for(uint32_t i=0;i<n;i++){
@@ -262,15 +304,126 @@ int ct_propagate(ct_runtime *r,uint64_t t,const uint32_t *codes,uint32_t n,
     rc=gsc_inspect(s,&result);if(rc)goto done;
 done:{gsc_rc clear=gsc_workspace_clear(r->transport_workspace);if(clear&&!rc)rc=CT_INVARIANT;}
     if(rc)return poison(r,rc);
-    r->mode=(r->mode==2)?4:3;*out=result;return 0;
+    ct_operation_mode_set(r,(ct_operation_mode(r)==2)?4:3);*out=result;return 0;
 }
-int ct_commit(ct_runtime *r,uint64_t t,eve_receipt *out){
+static int ct_commit_authoritative(ct_runtime *r,uint64_t t,eve_receipt *out){
     int rc=active(r,t);if(rc)return rc;if(!out)return poison(r,CT_INVALID);
     /* All staging work is done, no external access or concurrent callbacks.
      * Evidence commit is the last fallible call. Nothing after it can refuse. */
     eve_receipt receipt;rc=eve_commit(r->evidence,t,&receipt);if(rc)return poison(r,rc);
-    r->live^=1u;r->token=0;r->failed=0;r->mode=0;*out=receipt;return 0;
+    if(r->mode & CT_SHADOW_READY){r->live^=1u;}r->token=0;r->failed=0;r->mode=0;*out=receipt;return 0;
 }
+
+/*
+ * Private serialized admission context.
+ * No pointer escapes this synchronous stack frame.
+ */
+typedef struct {
+    ct_runtime *runtime;
+    eve_receipt *receipt;
+    int result;
+} ct_commit_admission_context;
+
+_Static_assert(
+    sizeof(eve_coordinate)==sizeof(hecs_native_coordinate),
+    "native coordinate size mismatch"
+);
+
+static int ct_commit_admission_sample(
+    void *owner,
+    hecs_native_coordinate *coordinate,
+    uint64_t *transaction)
+{
+    ct_commit_admission_context *ctx=owner;
+    eve_coordinate current;
+
+    ctx->result=ct_coordinate(ctx->runtime,&current);
+
+    if(ctx->result)
+        return 1;
+
+    memcpy(coordinate,&current,sizeof(current));
+    *transaction=ctx->runtime->token;
+    return 0;
+}
+
+static int ct_commit_admission_apply(
+    void *owner,
+    const hecs_native_request *request)
+{
+    ct_commit_admission_context *ctx=owner;
+
+    if(request->operation!=HECS_NATIVE_COMMIT){
+        ctx->result=CT_INVALID;
+        return 1;
+    }
+
+    ctx->result=ct_commit_authoritative(
+        ctx->runtime,
+        request->transaction,
+        ctx->receipt
+    );
+
+    return ctx->result!=0;
+}
+
+int ct_commit(ct_runtime *r,uint64_t token,eve_receipt *out)
+{
+    ct_commit_admission_context ctx;
+    hecs_native_request request;
+    hecs_funnel_status admission;
+
+    /*
+     * Preserve the original invalid-token/output semantics.
+     * Invalid calls never reach the authoritative writer.
+     */
+    if(!r || !out)
+        return CT_INVALID;
+
+    if(!token || token!=r->token)
+        return CT_TOKEN;
+
+    ctx.runtime=r;
+    ctx.receipt=out;
+    ctx.result=0;
+
+    admission=hecs_native_observe(
+        &r->admission,
+        &ctx,
+        ct_commit_admission_sample,
+        HECS_NATIVE_COMMIT,
+        0,
+        &request
+    );
+
+    if(admission==HECS_FUNNEL_OK){
+        admission=hecs_native_admit(
+            &r->admission,
+            &ctx,
+            ct_commit_admission_sample,
+            ct_commit_admission_apply,
+            &request
+        );
+    }
+
+    if(admission==HECS_FUNNEL_OK)
+        return 0;
+
+    if(ctx.result)
+        return ctx.result;
+
+    switch(admission){
+        case HECS_FUNNEL_STALE:
+            return CT_STALE;
+        case HECS_FUNNEL_EXHAUSTED:
+            return CT_INVARIANT;
+        case HECS_FUNNEL_OWNER_FAILED:
+            return CT_AUTHORITY;
+        default:
+            return CT_INVALID;
+    }
+}
+
 int ct_abort(ct_runtime *r,uint64_t t){
     if(!r||!t||r->token!=t)return CT_TOKEN;
     int rc=eve_abort(r->evidence,t);if(rc)return rc;

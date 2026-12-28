@@ -192,6 +192,22 @@ impl Core {
     pub fn cognitive_turn_start(&mut self,b:&Budget)->NativeResult<()>{self.cognitive_call(|r,_|rc(unsafe{ct_budget_start(r,b)}))}
     pub fn cognitive_turn_end(&mut self)->NativeResult<()>{self.cognitive_call(|r,_|rc(unsafe{ct_budget_end(r)}))}
     pub fn cognitive_usage(&mut self)->NativeResult<Budget>{self.cognitive_call(|r,_|output(|o|unsafe{ct_budget_usage(r,o)}))}
+
+    /// Begin only against the coordinate observed by
+    /// the proposing controller. No implicit refresh.
+    pub fn cognitive_begin_observed(
+        &mut self,
+        observed:&Coordinate
+    )->NativeResult<()> {
+        self.cognitive_call(|r,t|{
+            if t.is_some(){return Err(BUSY);}
+            *t=Some(output(|o|unsafe{
+                ct_begin(r,observed,o)
+            })?);
+            Ok(())
+        })
+    }
+
     pub fn cognitive_begin(&mut self)->NativeResult<()> {self.cognitive_call(|r,t|{if t.is_some(){return Err(BUSY);}let c=output(|o|unsafe{ct_coordinate(r,o)})?;*t=Some(output(|o|unsafe{ct_begin(r,&c,o)})?);Ok(())})}
     pub fn cognitive_enroll(&mut self,code:u32,row:&[f64;3],w:&[f64;120],e:&Record)->NativeResult<()>{self.cognitive_call(|r,t|rc(unsafe{ct_enroll(r,t.ok_or(TOKEN)?,code,row.as_ptr(),w.as_ptr(),e)}))}
     pub fn cognitive_associate(&mut self,code:u32,e:&Record)->NativeResult<()>{self.cognitive_call(|r,t|rc(unsafe{ct_attach(r,t.ok_or(TOKEN)?,code,e)}))}
@@ -502,7 +518,7 @@ mod r1d_sanitizer_residency_qual {
                     ))]
                     assert_eq!(
                         a,
-                        19_609_534+
+                        19_609_534+16+
                         16_253*u64::from(cells)+
                         400*u64::from(records)+
                         160*u64::from(links)
@@ -517,5 +533,821 @@ mod r1d_sanitizer_residency_qual {
 
         println!("CARTESIAN_RESIDENCY_ARMS={}",arms);
         println!("CARTESIAN_RESIDENCY=PASS");
+    }
+}
+
+#[cfg(test)]
+mod r1d_native_commit_binding_qual {
+    use super::*;
+
+    #[test]
+    fn native_commit_boundary() {
+        let template=SessionTemplate {
+            capacity:16,
+            nonce_seed:[0;32],
+            operator_label:[1;32],
+            runtime_label:[2;32],
+        };
+
+        let mut core=Core::new(template).unwrap();
+
+        core.open().unwrap();
+        core.cognitive_attach(1,1,1).unwrap();
+
+        let initial=core.cognitive_coordinate().unwrap();
+
+        assert!(core.cognitive_commit().is_err());
+
+        assert_eq!(
+            core.cognitive_coordinate().unwrap(),
+            initial
+        );
+
+        println!("NO_TRANSACTION_COMMIT_DENIAL=PASS");
+
+        core.cognitive_turn_start(
+            &Budget([1,0,1,32,8,0,0,0,0,0,0,0])
+        ).unwrap();
+
+        core.cognitive_begin().unwrap();
+
+        match core.cognitive_commit() {
+            Ok(receipt)=>{
+                assert_eq!(
+                    receipt.coordinate.revision,
+                    initial.revision+1
+                );
+
+                assert_eq!(
+                    core.cognitive_coordinate().unwrap(),
+                    receipt.coordinate
+                );
+
+                assert!(core.cognitive_commit().is_err());
+
+                assert_eq!(
+                    core.cognitive_coordinate().unwrap(),
+                    receipt.coordinate
+                );
+
+                println!("EMPTY_COMMIT=ACCEPTED");
+                println!("GENUINE_COMMIT_PUBLICATION=PASS");
+                println!("COMMIT_REPLAY_DENIAL=PASS");
+            },
+            Err(code)=>{
+                assert_eq!(
+                    core.cognitive_coordinate().unwrap(),
+                    initial
+                );
+
+                core.cognitive_abort().unwrap();
+
+                println!("EMPTY_COMMIT=REFUSED CODE={:?}",code);
+                println!("GENUINE_REFUSAL_CONSERVATION=PASS");
+            }
+        }
+
+        core.cognitive_turn_end().unwrap();
+
+        let before=core.cognitive_coordinate().unwrap();
+
+        core.cognitive_turn_start(
+            &Budget([1,0,1,32,8,0,0,0,0,0,0,0])
+        ).unwrap();
+
+        core.cognitive_begin().unwrap();
+        core.cognitive_abort().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        assert_eq!(
+            core.cognitive_coordinate().unwrap(),
+            before
+        );
+
+        let _=core.close();
+
+        println!("GENUINE_ABORT_CONSERVATION=PASS");
+        println!("NATIVE_COMMIT_BOUNDARY_QUAL=PASS");
+    }
+}
+
+#[cfg(test)]
+mod r1d_lazy_admission_qual {
+    use super::*;
+    use crate::core::Core;
+
+    #[test]
+    fn observed_begin_and_empty_publication() {
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[0;32],
+            operator_label:[1;32],
+            runtime_label:[2;32],
+        }).unwrap();
+        core.open().unwrap();
+        core.cognitive_attach(1,1,1).unwrap();
+
+        let initial=core.cognitive_coordinate().unwrap();
+
+        let budget=Budget([
+            64,256,64,2048,512,4096,
+            65536,393216,65536,256,
+            6291456,262144
+        ]);
+
+        core.cognitive_turn_start(&budget).unwrap();
+
+        core.cognitive_begin_observed(&initial).unwrap();
+        core.cognitive_commit().unwrap();
+
+        let published=core.cognitive_coordinate().unwrap();
+
+        assert_eq!(published.revision,initial.revision+1);
+
+        assert!(
+            core.cognitive_begin_observed(&initial).is_err()
+        );
+
+        assert!(
+            core.cognitive_coordinate().unwrap()==published
+        );
+
+        core.cognitive_begin_observed(&published).unwrap();
+        core.cognitive_abort().unwrap();
+
+        assert!(
+            core.cognitive_coordinate().unwrap()==published
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        println!("OBSERVED_BEGIN=PASS");
+        println!("STALE_OBSERVED_BEGIN_DENIAL=PASS");
+        println!("EMPTY_PUBLICATION_CONSERVATION=PASS");
+        println!("OBSERVED_ABORT_CONSERVATION=PASS");
+        println!("LAZY_ADMISSION_LIFECYCLE=PASS");
+    }
+}
+
+#[cfg(test)]
+mod r1d_authorized_mutation_qual {
+    use super::*;
+    use elpis_ecs_c_session::model::{
+        Event, EntityKind, Lifecycle
+    };
+
+    fn source(core: &mut Core) -> [u8;32] {
+        let label=[41u8;32];
+        let scope=[42u8;32];
+
+        let (operator,id)={
+            let a=core.authority().unwrap();
+            let s=a.cr5_borrow_session();
+            (
+                s.state().entities[0].id,
+                s.next_entity_id(EntityKind::Source,&label)
+            )
+        };
+
+        let found=Event::entity_found(
+            &operator,1,&id,
+            EntityKind::Source,
+            &label,&scope,1,16,71
+        );
+
+        core.authority_transition(&found).unwrap();
+
+        let activate=Event::entity_lifecycle(
+            &operator,2,&id,
+            Lifecycle::Founded,
+            Lifecycle::Active
+        );
+
+        core.authority_transition(&activate).unwrap();
+
+        println!("SOURCE_FOUND_ACTIVATED=PASS");
+        id
+    }
+
+
+    fn read_budget()->Budget {
+        Budget([
+            64,256,64,2048,512,4096,
+            65536,393216,65536,256,
+            6291456,262144
+        ])
+    }
+
+    fn image(core:&mut Core,code:u32)->Vec<u64>{
+        core.cognitive_turn_start(&read_budget())
+            .expect("read turn admission");
+
+        let result=core.cognitive_read(code);
+
+        core.cognitive_turn_end()
+            .expect("read turn closure");
+
+        let c=result.expect("budgeted committed read");
+
+        c.row.iter()
+            .chain(c.slow.iter())
+            .chain(c.fast.iter())
+            .map(|x|x.to_bits())
+            .collect()
+    }
+
+    fn emit(cells:u32,stage:&str,v:&[u64]){
+        print!("IMAGE CELLS={} STAGE={}",cells,stage);
+
+        for x in v {
+            print!(" {:016x}",x);
+        }
+
+        println!();
+    }
+
+    #[test]
+    fn authorized_mutation(){
+        for cells in [1u32,64,256,1024] {
+            let mut core=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[11;32],
+                operator_label:[1;32],
+                runtime_label:[2;32],
+            }).unwrap();
+
+            core.open().unwrap();
+
+            let id=source(&mut core);
+
+            core.cognitive_attach(cells,16,32).unwrap();
+
+            let code=core.cognitive_vertex(0).unwrap();
+
+            let key=Key{
+                source:id,
+                relation:[43;32],
+                scope:[42;32],
+            };
+
+            let mut x=[0.0f64;160];
+            let mut y=[0.0f64;96];
+
+            for i in 0..32 {
+                x[i*5]=(i as f64)/32.0;
+                x[i*5+4]=1.0;
+                y[i*3]=0.125;
+                y[i*3+1]=-0.0625;
+                y[i*3+2]=0.25;
+            }
+
+            let digest=support_digest(&x,&y).unwrap();
+
+            let mut record=Record{
+                key,
+                source_version:1,
+                target:digest,
+                provenance:digest,
+                id:[0;32],
+            };
+
+            record.id=record_id(&record).unwrap();
+            assert_eq!(record.target,digest);
+            assert_ne!(record.id,[0u8;32]);
+            println!("SUPPORT_TARGET_BINDING=PASS");
+
+
+            let budget=Budget([
+                64,256,64,2048,512,4096,
+                65536,393216,65536,256,
+                6291456,262144
+            ]);
+
+            // Successful enrollment.
+            core.cognitive_turn_start(&budget).unwrap();
+            core.cognitive_begin().unwrap();
+
+            core.cognitive_enroll(
+                code,
+                &[0.125,0.25,0.5],
+                &[0.0;120],
+                &record
+            ).unwrap();
+
+            core.cognitive_commit().unwrap();
+            core.cognitive_turn_end().unwrap();
+
+            let enrolled=image(&mut core,code);
+            core.cognitive_turn_start(&read_budget()).unwrap();
+            let lookup=core.cognitive_lookup(&key);
+            core.cognitive_turn_end().unwrap();
+            let answer=lookup.expect("budgeted evidence lookup");
+
+            assert_eq!(answer.records,1);
+            assert_eq!(answer.locators,1);
+            assert_eq!(answer.target,record.target);
+
+            emit(cells,"ENROLLED",&enrolled);
+
+            println!(
+                "MUTATION CELLS={} ENROLLMENT=PASS",
+                cells
+            );
+
+            // Valid adaptation followed by abort.
+            let before=core.cognitive_coordinate().unwrap();
+
+            core.cognitive_turn_start(&budget).unwrap();
+            core.cognitive_begin().unwrap();
+
+            core.cognitive_adapt(
+                code,&key,&record.id,&x,&y
+            ).unwrap();
+
+            core.cognitive_abort().unwrap();
+            core.cognitive_turn_end().unwrap();
+
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),
+                before
+            );
+
+            assert_eq!(
+                image(&mut core,code),
+                enrolled
+            );
+
+            println!(
+                "MUTATION CELLS={} ADAPT_ABORT=PASS",
+                cells
+            );
+
+            // Valid adaptation followed by commit.
+            core.cognitive_turn_start(&budget).unwrap();
+            core.cognitive_begin().unwrap();
+
+            core.cognitive_adapt(
+                code,&key,&record.id,&x,&y
+            ).unwrap();
+
+            core.cognitive_commit().unwrap();
+            core.cognitive_turn_end().unwrap();
+
+            let adapted=image(&mut core,code);
+
+            assert_ne!(adapted,enrolled);
+
+            let after=core.cognitive_coordinate().unwrap();
+
+            assert_eq!(after.revision,before.revision+1);
+
+            emit(cells,"ADAPTED",&adapted);
+
+            println!(
+                "MUTATION CELLS={} ADAPT_COMMIT=PASS",
+                cells
+            );
+
+            // Empty publication must preserve the
+            // latest nonempty committed image.
+            core.cognitive_turn_start(&budget).unwrap();
+            core.cognitive_begin().unwrap();
+            core.cognitive_commit().unwrap();
+            core.cognitive_turn_end().unwrap();
+
+            assert_eq!(
+                image(&mut core,code),
+                adapted
+            );
+
+            println!(
+                "MUTATION CELLS={} EMPTY_AFTER_WRITE=PASS",
+                cells
+            );
+        }
+
+        println!("AUTHORIZED_MUTATION_FIXTURE=PASS");
+    }
+}
+
+#[cfg(test)]
+mod r1d_transport_qual {
+    use super::*;
+
+
+
+
+
+
+    use elpis_ecs_c_session::model::{
+        Event, EntityKind, Lifecycle
+    };
+
+    fn source(core: &mut Core) -> [u8;32] {
+        let label=[41u8;32];
+        let scope=[42u8;32];
+
+        let (operator,id)={
+            let a=core.authority().unwrap();
+            let s=a.cr5_borrow_session();
+            (
+                s.state().entities[0].id,
+                s.next_entity_id(EntityKind::Source,&label)
+            )
+        };
+
+        let found=Event::entity_found(
+            &operator,1,&id,
+            EntityKind::Source,
+            &label,&scope,1,16,71
+        );
+
+        core.authority_transition(&found).unwrap();
+
+        let activate=Event::entity_lifecycle(
+            &operator,2,&id,
+            Lifecycle::Founded,
+            Lifecycle::Active
+        );
+
+        core.authority_transition(&activate).unwrap();
+
+        println!("SOURCE_FOUND_ACTIVATED=PASS");
+        id
+    }
+
+
+    fn read_budget()->Budget {
+        Budget([
+            64,256,64,2048,512,4096,
+            65536,393216,65536,256,
+            6291456,262144
+        ])
+    }
+
+    fn image(core:&mut Core,code:u32)->Vec<u64>{
+        core.cognitive_turn_start(&read_budget())
+            .expect("read turn admission");
+
+        let result=core.cognitive_read(code);
+
+        core.cognitive_turn_end()
+            .expect("read turn closure");
+
+        let c=result.expect("budgeted committed read");
+
+        c.row.iter()
+            .chain(c.slow.iter())
+            .chain(c.fast.iter())
+            .map(|x|x.to_bits())
+            .collect()
+    }
+
+    fn emit(cells:u32,stage:&str,v:&[u64]){
+        print!("IMAGE CELLS={} STAGE={}",cells,stage);
+
+        for x in v {
+            print!(" {:016x}",x);
+        }
+
+        println!();
+    }
+
+    #[test]
+    fn transport_mutation(){
+        for cells in [2u32,64,256,1024] {
+            let mut core=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[11;32],
+                operator_label:[1;32],
+                runtime_label:[2;32],
+            }).unwrap();
+
+            core.open().unwrap();
+
+            let id=source(&mut core);
+
+            core.cognitive_attach(cells,16,32).unwrap();
+
+            let code=core.cognitive_vertex(0).unwrap();
+
+            let key=Key{
+                source:id,
+                relation:[43;32],
+                scope:[42;32],
+            };
+
+            let mut x=[0.0f64;160];
+            let mut y=[0.0f64;96];
+
+            for i in 0..32 {
+                x[i*5]=(i as f64)/32.0;
+                x[i*5+4]=1.0;
+                y[i*3]=0.125;
+                y[i*3+1]=-0.0625;
+                y[i*3+2]=0.25;
+            }
+
+            let digest=support_digest(&x,&y).unwrap();
+
+            let mut record=Record{
+                key,
+                source_version:1,
+                target:digest,
+                provenance:digest,
+                id:[0;32],
+            };
+
+            record.id=record_id(&record).unwrap();
+            assert_eq!(record.target,digest);
+            assert_ne!(record.id,[0u8;32]);
+            println!("SUPPORT_TARGET_BINDING=PASS");
+
+
+            let budget=Budget([
+                64,256,64,2048,512,4096,
+                65536,393216,65536,256,
+                6291456,262144
+            ]);
+
+            // Successful enrollment.
+            core.cognitive_turn_start(&budget).unwrap();
+            core.cognitive_begin().unwrap();
+
+            core.cognitive_enroll(
+                code,
+                &[0.125,0.25,0.5],
+                &[0.0;120],
+                &record
+            ).unwrap();
+
+            core.cognitive_commit().unwrap();
+            core.cognitive_turn_end().unwrap();
+
+
+            let code_b=core.cognitive_vertex(12).unwrap();
+
+            assert_eq!(code,0);
+            assert_eq!(code_b,1);
+
+            // Independent evidence identity for B.
+            let mut record_b=Record{
+                key:Key{
+                    source:id,
+                    relation:[45;32],
+                    scope:[42;32],
+                },
+                source_version:1,
+                target:digest,
+                provenance:digest,
+                id:[0;32],
+            };
+
+            record_b.id=record_id(&record_b).unwrap();
+
+            core.cognitive_turn_start(&budget).unwrap();
+            core.cognitive_begin().unwrap();
+
+            core.cognitive_enroll(
+                code_b,
+                &[-0.25,0.5,0.75],
+                &[0.0;120],
+                &record_b
+            ).unwrap();
+
+            core.cognitive_commit().unwrap();
+            core.cognitive_turn_end().unwrap();
+
+            let a0=image(&mut core,code);
+            let b0=image(&mut core,code_b);
+
+            let limits=||Limits{
+                max_active:2,
+                max_rounds:1,
+                max_visits:4
+            };
+
+            let transport=|core:&mut Core,mode:u32|{
+                let s=core.cognitive_transport(
+                    &[code,code_b],
+                    &[0],
+                    &[code],
+                    limits(),
+                    mode
+                ).unwrap();
+
+                assert_eq!(s.enrolled,2);
+                assert_eq!(s.arcs,1);
+                assert!(s.visits>0);
+            };
+
+            // Identity transport rollback.
+            let before=core.cognitive_coordinate().unwrap();
+
+
+            core.cognitive_turn_start(&budget).unwrap();
+            core.cognitive_begin().unwrap();
+
+            transport(&mut core,0);
+
+            core.cognitive_abort().unwrap();
+            core.cognitive_turn_end().unwrap();
+
+
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),
+                before
+            );
+
+            assert_eq!(image(&mut core,code),a0);
+            assert_eq!(image(&mut core,code_b),b0);
+
+            println!(
+                "TRANSPORT CELLS={} IDENTITY_ABORT=PASS",
+                cells
+            );
+
+            // Identity transport publication.
+
+            core.cognitive_turn_start(&budget).unwrap();
+            core.cognitive_begin().unwrap();
+
+            transport(&mut core,0);
+
+            core.cognitive_commit().unwrap();
+            core.cognitive_turn_end().unwrap();
+
+
+            let a1=image(&mut core,code);
+            let b1=image(&mut core,code_b);
+
+            assert_eq!(&a1[..3],&b1[..3]);
+            assert_ne!(b0,b1);
+
+            emit(cells,"IDENTITY_A",&a1);
+            emit(cells,"IDENTITY_B",&b1);
+
+            println!(
+                "TRANSPORT CELLS={} IDENTITY_COMMIT=PASS",
+                cells
+            );
+
+            // Standalone CGC transport.
+            // Abort preserves the identity-transport image.
+            let before=core.cognitive_coordinate().unwrap();
+
+
+            core.cognitive_turn_start(&budget).unwrap();
+            core.cognitive_begin().unwrap();
+
+            transport(&mut core,1);
+
+            core.cognitive_abort().unwrap();
+            core.cognitive_turn_end().unwrap();
+
+
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),
+                before
+            );
+
+            assert_eq!(image(&mut core,code),a1);
+            assert_eq!(image(&mut core,code_b),b1);
+
+            println!(
+                "TRANSPORT CELLS={} CGC_ABORT=PASS",
+                cells
+            );
+
+            // Adaptation followed by staged CGC transport.
+            let before=core.cognitive_coordinate().unwrap();
+
+
+            core.cognitive_turn_start(&budget).unwrap();
+            core.cognitive_begin().unwrap();
+
+            core.cognitive_adapt(
+                code,&key,&record.id,&x,&y
+            ).unwrap();
+
+            transport(&mut core,1);
+
+            core.cognitive_abort().unwrap();
+            core.cognitive_turn_end().unwrap();
+
+
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),
+                before
+            );
+
+            assert_eq!(image(&mut core,code),a1);
+            assert_eq!(image(&mut core,code_b),b1);
+
+            println!(
+                "TRANSPORT CELLS={} MIXED_ABORT=PASS",
+                cells
+            );
+
+            // Mixed mutation publication.
+
+            core.cognitive_turn_start(&budget).unwrap();
+            core.cognitive_begin().unwrap();
+
+            core.cognitive_adapt(
+                code,&key,&record.id,&x,&y
+            ).unwrap();
+
+            transport(&mut core,1);
+
+            core.cognitive_commit().unwrap();
+            core.cognitive_turn_end().unwrap();
+
+
+            let a2=image(&mut core,code);
+            let b2=image(&mut core,code_b);
+
+            assert_ne!(a2,a1);
+
+            emit(cells,"MIXED_A",&a2);
+            emit(cells,"MIXED_B",&b2);
+
+            println!(
+                "TRANSPORT CELLS={} MIXED_COMMIT=PASS",
+                cells
+            );
+
+            // Committed-weight CGC transport.
+
+            core.cognitive_turn_start(&budget).unwrap();
+            core.cognitive_begin().unwrap();
+
+            transport(&mut core,1);
+
+            core.cognitive_commit().unwrap();
+            core.cognitive_turn_end().unwrap();
+
+
+            let a3=image(&mut core,code);
+            let b3=image(&mut core,code_b);
+
+            // Same source row and coefficients must
+            // produce the same destination image.
+            assert_eq!(a3,a2);
+            assert_eq!(b3,b2);
+
+            emit(cells,"CGC_A",&a3);
+            emit(cells,"CGC_B",&b3);
+
+            println!(
+                "TRANSPORT CELLS={} CGC_COMMIT=PASS",
+                cells
+            );
+
+            // Illegal identity transport after adaptation.
+            let before=core.cognitive_coordinate().unwrap();
+
+
+            core.cognitive_turn_start(&budget).unwrap();
+            core.cognitive_begin().unwrap();
+
+            core.cognitive_adapt(
+                code,&key,&record.id,&x,&y
+            ).unwrap();
+
+            let denied=core.cognitive_transport(
+                &[code,code_b],
+                &[0],
+                &[code],
+                limits(),
+                0
+            );
+
+            assert_eq!(denied.err(),Some(307));
+            assert_eq!(
+                core.cognitive_commit().err(),
+                Some(303)
+            );
+
+            core.cognitive_abort().unwrap();
+            core.cognitive_turn_end().unwrap();
+
+
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),
+                before
+            );
+
+            assert_eq!(image(&mut core,code),a3);
+            assert_eq!(image(&mut core,code_b),b3);
+
+            println!(
+                "TRANSPORT CELLS={} ILLEGAL_MODE=PASS",
+                cells
+            );
+
+
+        }
+        println!("TRANSPORT_MUTATION_FIXTURE=PASS");
     }
 }

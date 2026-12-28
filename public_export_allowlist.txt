@@ -70,6 +70,7 @@ source/native/H_ECS/include/elpis/hecs_identify.h
 source/native/H_ECS/include/elpis/hecs_prospect.h
 source/native/H_ECS/include/elpis/hecs_publish.h
 source/native/H_ECS/include/elpis/hecs_temporal.h
+source/native/H_ECS/include/elpis/hecs_typed_admission.h
 source/native/H_ECS/src/hecs.c
 source/native/H_ECS/src/hecs_admission.c
 source/native/H_ECS/src/hecs_bound.c
@@ -79,6 +80,7 @@ source/native/H_ECS/src/hecs_identify.c
 source/native/H_ECS/src/hecs_prospect.c
 source/native/H_ECS/src/hecs_publish.c
 source/native/H_ECS/src/hecs_temporal.c
+source/native/H_ECS/src/hecs_typed_admission.c
 source/native/H_ECS/tests/admission_qual.c
 source/native/H_ECS/tests/bound_qual.c
 source/native/H_ECS/tests/composition_qual.c
@@ -87,6 +89,7 @@ source/native/H_ECS/tests/funnel_qual.c
 source/native/H_ECS/tests/planner_qual.c
 source/native/H_ECS/tests/prospect_qual.c
 source/native/H_ECS/tests/temporal_qual.c
+source/native/H_ECS/tests/typed_admission_qual.c
 source/native/cgc/include/elpis/cgc_pool.h
 source/native/cgc/include/elpis/cgc_r97w.h
 source/native/cgc/src/cgc_cell_internal.h

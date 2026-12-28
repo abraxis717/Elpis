@@ -11,7 +11,7 @@
   "authority": {
     "legacy_commit": "f8f53a55cc935c9a61e902fc7e2c5130ca9b68a0",
     "parent_result_sha256": "128ebba2be5b169db171517a5208a623ecf01c00de08a283bb88191b03ad2a27",
-    "source_manifest_sha256": "7bd931aa44838abf22c4bfa55c6dd959ef9381c11044a60e0b3bb0f61913c799",
+    "source_manifest_sha256": "b1e2d16a93dac4442a89d2f502f9ea7786e5382e036cd76392946986815ce2ee",
     "historical_mission_sha256": "4ebd46c2cc2d3727186adf51b0d68f6f27e2f1864a56bdc92e3b9d771b683a41",
     "amendment_sha256": "e6120a782d0a713f287933f9bac02a3d2b36d4fa2ff21f33c6a7cbfd07c7ceb6",
     "build_declaration_sha256": "b12c55860ab938aaedb8206f153e72ad8e6df7b4ba4e54a0e4649de6ff31f4ce"
@@ -262,6 +262,7 @@
       "source/native/H_ECS/include/elpis/hecs_prospect.h",
       "source/native/H_ECS/include/elpis/hecs_publish.h",
       "source/native/H_ECS/include/elpis/hecs_temporal.h",
+      "source/native/H_ECS/include/elpis/hecs_typed_admission.h",
       "source/native/H_ECS/src/hecs.c",
       "source/native/H_ECS/src/hecs_admission.c",
       "source/native/H_ECS/src/hecs_bound.c",
@@ -271,6 +272,7 @@
       "source/native/H_ECS/src/hecs_prospect.c",
       "source/native/H_ECS/src/hecs_publish.c",
       "source/native/H_ECS/src/hecs_temporal.c",
+      "source/native/H_ECS/src/hecs_typed_admission.c",
       "source/native/H_ECS/tests/admission_qual.c",
       "source/native/H_ECS/tests/bound_qual.c",
       "source/native/H_ECS/tests/composition_qual.c",
@@ -279,6 +281,7 @@
       "source/native/H_ECS/tests/planner_qual.c",
       "source/native/H_ECS/tests/prospect_qual.c",
       "source/native/H_ECS/tests/temporal_qual.c",
+      "source/native/H_ECS/tests/typed_admission_qual.c",
       "source/native/cgc/include/elpis/cgc_pool.h",
       "source/native/cgc/include/elpis/cgc_r97w.h",
       "source/native/cgc/src/cgc_cell_internal.h",
