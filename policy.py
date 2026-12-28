@@ -15,19 +15,53 @@ CLAIMS={'native_core':'PASS_CR7_P3A','warm_ram_residency':'PASS_NONMOVING','inde
 ARCHIVES={'libcr5_production.a':'1ce3589231d06cc3c3dd7ce094d98049e87a458e3aa17195317b73eee7ab6498','libcr6_protocol.a':'24b2f1bbe9a290b9d43ae3cb45bb3f04ec88c90571ae5eb6f8ce52beac642265','libcr6_ipc.a':'43ce26e1d07a60f709eef4d43672fb33ceb456dc1f730197c9935ff7ffa05695','libcr6_ipc_guard.a':'76bf8d44370a220140574f0d5f01669779d3bcb21804fe9b9c8a07dffdc1c054'}
 REMOVED={'native/runtime/src/'+n+'.rs' for n in ('ffi','fuel','substrate')}
 META={'ELPIS_SYSTEM.json','README.md','docs/ELPIS_MISSION.md','docs/AMENDMENT_4.md','source.sha256','build_standalone.sh','build.sh','policy.py','public_export_allowlist.txt'}
-EXTRA={'LICENSE': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4', 'LICENSES/Apache-2.0.txt': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4', 'LICENSES/DS4-MIT.txt': '4a8a1358f5b048627d71e4988de0bafd386f4988991929629e6cb9e29b7b9b2f', 'LICENSES/DeepSeek-V41-MIT.txt': 'f2c6c602815669d292889e5be8c802f2ed950653b77999b1584e8e6aed25d040', 'LICENSES/DeepSeek-recipe-MIT.txt': 'ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be', 'LICENSES/DeepSeek-tokenizer-MIT.txt': '6e4c38e1172f42fdbff13edf9a7a017679fb82b0fde415a3e8b3c31c6ed4a4e4', 'LICENSES/DeepSpec-MIT.txt': '474817ff0d848f0d44cea7f5ac0b488fe74f599f2a656476a94f215e5e4094c7', 'LICENSES/MULATTICE_MIT.txt': '1126322e2cc8d165adc4c792eeb195717de2bcc7b39be1ce77959d78e87ef685', 'LICENSES/PROVENANCE.md': '0306e9c5788fd9c26f2a66bb8e2094400461bcc1963cfbde22ef448b55981c2f', 'LICENSES/cgc/LICENSE': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4', 'LICENSES/hexaflake/LICENSE': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4', 'LICENSES/hexaflake/NOTICE': '7349216806d083f687ccb94fdba9738f20663e2fb5248084fc3e488178235ae3', 'LICENSES/hexaflake/licenses/CPython.txt': '78b12c3a81360b357002334f0e70ea0e92eebf7a9b358805c03c48484945f3bb', 'NOTICE': 'f93a26d22829b549b849ea471b46d7c1498abe6eb6e05decffba6e36994b7836', 'docs/PUBLICATION_CANDIDATE.md': '0031f3eb0eb6032879f8424e337c6432140f8822ea7be414ad3ce37faac88cfb', 'docs/provenance/CR6/NOTICE': '2a38179b5b97b3dc4e74d399b6a2c21bff330fbbff358a7ccf160b7b61da9144', 'docs/provenance/CR6/native/ECS_C/enrollment/PROVENANCE.md': '5889f74709894f697241e18c83f762039de579d75eadde1eff636bdb097d727c', 'docs/provenance/CR6/native/cgc/POOL_PROVENANCE.md': '5e0e0c753acfda140e9f8bb31918887d39e7dccf6dad7796149e86f8c8f0af6e', 'docs/provenance/CR6/native/cgc/PROVENANCE.md': '664f46f7d1017dc5128d4d00b9cad373265e0404bafead708dd459d9f268c6ae', 'docs/provenance/CR6/native/geodome/PROVENANCE.md': 'ec5661df10d5a23f53cffdb33dc4c0430786403050a8033378d2f183cc910c08', 'docs/provenance/CR6/native/geodome/scheduler/PROVENANCE.md': '1d693bdc8edeb02e1c3e40d0fbcc7ffea5d1bf80f562dc77fe00fe798ed7ef27', 'docs/provenance/CR6/native/geodome/state/PROVENANCE.md': '3d95f8559054b2d71be2f740cf89927f7031c10ff4aaf2c3ce028994212b5e3b', 'docs/provenance/CR6/native/runtime/cognitive_binding/PROVENANCE.md': '2865a7c0f50f00e2849cd22496f2b06d6f6b755e610054085cff74f9799ae9c4', 'docs/provenance/CR6/native/runtime/cognitive_transaction/ADAPTATION_PROVENANCE.md': '0820b2e55525b47706342d850a58079ac7661f4e3683a85ffac85487b9e240c4', 'docs/provenance/CR6/native/runtime/cognitive_transaction/COUPLED_PROVENANCE.md': '805cce8f0184dff3946b66ce563b1db02145f991e77b80f692c2236dce3a7564', 'docs/provenance/CR6/native/runtime/cognitive_transaction/PROVENANCE.md': 'ac75725a5a91ac8f2c57750cce401ea344357d1bbb486b94c798c2cc8c1e87b1', 'docs/provenance/CR6/native/runtime/cognitive_transaction/TRANSPORT_PROVENANCE.md': '0a15aad153e248d7c4113b14e702bd4924cf9ed2410071f335d6bd446da2f093'}
+EXTRA={
+    'LICENSE': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4',
+    'LICENSES/Apache-2.0.txt': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4',
+    'LICENSES/DS4-MIT.txt': '4a8a1358f5b048627d71e4988de0bafd386f4988991929629e6cb9e29b7b9b2f',
+    'LICENSES/DeepSeek-V41-MIT.txt': 'f2c6c602815669d292889e5be8c802f2ed950653b77999b1584e8e6aed25d040',
+    'LICENSES/DeepSeek-recipe-MIT.txt': 'ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be',
+    'LICENSES/DeepSeek-tokenizer-MIT.txt': '6e4c38e1172f42fdbff13edf9a7a017679fb82b0fde415a3e8b3c31c6ed4a4e4',
+    'LICENSES/DeepSpec-MIT.txt': '474817ff0d848f0d44cea7f5ac0b488fe74f599f2a656476a94f215e5e4094c7',
+    'LICENSES/MULATTICE_MIT.txt': '1126322e2cc8d165adc4c792eeb195717de2bcc7b39be1ce77959d78e87ef685',
+    'LICENSES/PROVENANCE.md': '0306e9c5788fd9c26f2a66bb8e2094400461bcc1963cfbde22ef448b55981c2f',
+    'LICENSES/cgc/LICENSE': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4',
+    'LICENSES/hexaflake/LICENSE': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4',
+    'LICENSES/hexaflake/NOTICE': '7349216806d083f687ccb94fdba9738f20663e2fb5248084fc3e488178235ae3',
+    'LICENSES/hexaflake/licenses/CPython.txt': '78b12c3a81360b357002334f0e70ea0e92eebf7a9b358805c03c48484945f3bb',
+    'NOTICE': 'b0ad3905c694a7283e1778b1e61f44c3b70dbf0dbaa614eca5d6805f68a69b95',
+    'docs/PUBLICATION_CANDIDATE.md': '0031f3eb0eb6032879f8424e337c6432140f8822ea7be414ad3ce37faac88cfb',
+    'docs/provenance/CR6/NOTICE': '2a38179b5b97b3dc4e74d399b6a2c21bff330fbbff358a7ccf160b7b61da9144',
+    'docs/provenance/CR6/native/ECS_C/enrollment/PROVENANCE.md': '5889f74709894f697241e18c83f762039de579d75eadde1eff636bdb097d727c',
+    'docs/provenance/CR6/native/cgc/POOL_PROVENANCE.md': '5e0e0c753acfda140e9f8bb31918887d39e7dccf6dad7796149e86f8c8f0af6e',
+    'docs/provenance/CR6/native/cgc/PROVENANCE.md': '664f46f7d1017dc5128d4d00b9cad373265e0404bafead708dd459d9f268c6ae',
+    'docs/provenance/CR6/native/geodome/PROVENANCE.md': 'ec5661df10d5a23f53cffdb33dc4c0430786403050a8033378d2f183cc910c08',
+    'docs/provenance/CR6/native/geodome/scheduler/PROVENANCE.md': '1d693bdc8edeb02e1c3e40d0fbcc7ffea5d1bf80f562dc77fe00fe798ed7ef27',
+    'docs/provenance/CR6/native/geodome/state/PROVENANCE.md': '3d95f8559054b2d71be2f740cf89927f7031c10ff4aaf2c3ce028994212b5e3b',
+    'docs/provenance/CR6/native/runtime/cognitive_binding/PROVENANCE.md': '2865a7c0f50f00e2849cd22496f2b06d6f6b755e610054085cff74f9799ae9c4',
+    'docs/provenance/CR6/native/runtime/cognitive_transaction/ADAPTATION_PROVENANCE.md': '0820b2e55525b47706342d850a58079ac7661f4e3683a85ffac85487b9e240c4',
+    'docs/provenance/CR6/native/runtime/cognitive_transaction/COUPLED_PROVENANCE.md': '805cce8f0184dff3946b66ce563b1db02145f991e77b80f692c2236dce3a7564',
+    'docs/provenance/CR6/native/runtime/cognitive_transaction/PROVENANCE.md': 'ac75725a5a91ac8f2c57750cce401ea344357d1bbb486b94c798c2cc8c1e87b1',
+    'docs/provenance/CR6/native/runtime/cognitive_transaction/TRANSPORT_PROVENANCE.md': '0a15aad153e248d7c4113b14e702bd4924cf9ed2410071f335d6bd446da2f093',
+    'source/native/H_ECS/include/elpis/hecs_typed_admission.h': '377b2a466b50174d381cb73267ac91f36e41b443621a4b7a55b0225e46742a8d',
+    'source/native/H_ECS/src/hecs_typed_admission.c': '397a76ec8fbb2fe7b6ee051af1164bc0a50fc164a63bd901f45b53bb13f69d13',
+    'source/native/H_ECS/tests/typed_admission_qual.c': '81d5ff22c7705143debfa0c18951440790f28bf0408c1cf9e2e7a3500b0fe463',
+    'source/native/nanoGPT/include/elpis/nanogpt_native.h': '507ec764adaf7433d4774f221de7b3766fb1afb45796b45750c38bab812a1738',
+    'source/native/nanoGPT/src/nanogpt.c': '21e070870244bb15a53668241a2b2b5c1f115c1dfa9dc4128d4b717a290c68a7',
+    'source/native/nanoGPT/src/nanogpt_native.c': '6736e67a38ffa1e133a606faa610f5d74a6b027aecdc08d0608fc03da4dc5c2a',
+}
 EXTRA.update({'docs/BUILD.md': '05f5c5e89af515c9c28dfc62ff760dabc76c7b9c4649d8251f0c3a64ba72ce7a', '.github/workflows/native.yml': 'ceaf564bf1bdb6486609ee1f154c320d0cec36d585e4449ab09484c3cb8eaad9'})
 EXTRA.update({'NOTICE': 'b0ad3905c694a7283e1778b1e61f44c3b70dbf0dbaa614eca5d6805f68a69b95', 'CONTRIBUTORS.md': 'bce3894fadae513ee9d12cec4a5abb0901255ac23aa4fedc4b06890ad9dc8f47', 'LICENSES/NATIVE_PROVENANCE.md': 'd105baaa48a45dbbe4c140a81762ac43372201e59647a939432733d3fe5aa725'})
 # H_ECS_R0_PUBLICATION: standalone qualified source.
 # Not part of the pinned successor production build.
 EXTRA.update({
     'source/native/H_ECS/README.md': 'c725b5a95b7e037ce94aaf641ddbea07b745b00f734e6c6a3cb4f2f8fd49f090',
-    'source/native/H_ECS/build.sh': 'c438d40cec42cd0a540e857043f10b235c2a18c38e0573a8f3855c9e4cbe6b88',
+    'source/native/H_ECS/build.sh': 'dba520e9d63dd4771187f4f748f19d21770cd8da2cf8ad81cd3825f538d500ac',
     'source/native/H_ECS/docs/ARCHITECTURE.md': 'd61870e34415d4cc708e5fd97bbe03b72fba4932260638be80cb50e7aa7696fc',
     'source/native/H_ECS/docs/QUALIFICATION.md': '65cf9eb3f7b44678732ed6cca834aacb29958a5f916a03a83a24855e8edb7def',
     'source/native/H_ECS/docs/QUALIFICATION_SCOPE.md': '46584f88a5c3d545cc1eea8b92abe652fde4ede03d5679a9d5a41d592de44fe2',
     'source/native/H_ECS/docs/R0_QUALIFICATION.md': 'c29277220d06aa09a929b93d01e7b35f5b9b771a0a5448fa95dccbdb3b81da29',
-    'source/native/H_ECS/docs/SOURCE_MANIFEST.sha256': '11f3fe6dfcdcff814676f9219248f5dd56453f7c626af98cefd9e936fcc77163',
+    'source/native/H_ECS/docs/SOURCE_MANIFEST.sha256': '10c8920919304e71df2d2df683f8d418249741017aaf500ef4607c002344c0d7',
     'source/native/H_ECS/docs/TEMPORAL_FACULTIES.md': '4203c85ffcb3b9540c99c770dd48c976a3dbc6aa4bbfa68766ae4b477cabac4e',
     'source/native/H_ECS/include/elpis/hecs.h': 'acf406c5ce612c9d792afdcc8f0710cfbac9d6b632dc2c60ecc9f2012192264f',
     'source/native/H_ECS/include/elpis/hecs_admission.h': '1f062d0499bb6af0940a69cbd09b4e35aa19c04c73c6c799a88e8e2b5f635901',
@@ -54,6 +88,19 @@ EXTRA.update({
     'source/native/H_ECS/tests/prospect_qual.c': '83e42e64f8e6400386581cc3bf14dbde3647c3bfdb8980505c66ca3ba8418765',
     'source/native/H_ECS/tests/temporal_qual.c': 'd6ed6d33d0db959ef97a73da1804eb8219f6c33c3d36cf364a66783a4db7c5bc',
 })
+
+# NANO_GPT_CRS_R0_PUBLICATION: standalone experimental native component.
+EXTRA.update({
+    'source/native/nanoGPT/README.md': 'a4cfd100c403dccb0a325634fdd36f724d64618a067f125bd45e3e0d180f2061',
+    'source/native/nanoGPT/build.sh': 'ddc1379d2ecc7be98b90d8480b0de8d10a870b3d4ebd28be777c0a04d83767c6',
+    'source/native/H_ECS/include/elpis/hecs_funnel.h': '3625800f13997a45465bc46da4eb307adc8b94e6781ffc82024a4422ee3f28a7',
+    'source/native/nanoGPT/include/elpis/nanogpt.h': 'eb6d07468045142ad6d01479880f7dd1f5a36e2f6e04072555436eef35726b4e',
+    'source/native/H_ECS/src/hecs_funnel.c': '5158d0b00a33b8db28e49db9ad150f46c59ced9c171cdee022f226184264bdfb',
+    'source/native/nanoGPT/src/nanogpt.c': '21e070870244bb15a53668241a2b2b5c1f115c1dfa9dc4128d4b717a290c68a7',
+    'source/native/H_ECS/tests/funnel_qual.c': '0506dc5aae57f27ac65b41c17d11d3758040a7c14784cd0491b8b6f1c750f49c',
+    'source/native/nanoGPT/tests/nanogpt_qual.c': '8b486b3962347905939a3d55e33252b6c643cdd7528e0a37cbfdb652abc3ebe4',
+})
+
 def sha(b):return hashlib.sha256(b).hexdigest()
 def digest(p):return sha(p.read_bytes())
 def manifest(b):
@@ -77,7 +124,10 @@ def model(rows,history_sha,amendment_sha,build_sha):
  groups={}
  for p in sorted(rows):groups.setdefault(component(p),[]).append(p)
  return {'schema':'elpis.successor.system.v1','identity':{'name':'Elpis native cognitive substrate','profile':'SUCCESSOR_PUBLIC_SOURCE_CANDIDATE','publication':'SOURCE_EXPORT_AUTHORIZED','legacy_abi_v8':'SEALED_CR6_COMPATIBILITY_ONLY','model_wire_abi':1,'operator_wire_abi':1},'authority':{'legacy_commit':BASE,'parent_result_sha256':PARENT_RESULT,'source_manifest_sha256':PARENT_MANIFEST,'historical_mission_sha256':history_sha,'amendment_sha256':amendment_sha,'build_declaration_sha256':build_sha},'mission':{'division':ROLES,'neural_dataflow':'independent frozen model inference; optional asynchronous proposals and reads','native_dataflow':'guarded pipe capabilities -> serialized dispatcher -> metered native transaction -> ECS_C evidence and Geodome/CGC state','amendment_3':'PRESERVED','amendment_4':'OPERATIVE_SUCCESSOR_DEV_PROFILE','legacy_profile':'PRESERVED_SEALED_CR6'},'invariants':INVARIANTS,'limits':LIMITS,'claims':CLAIMS,'build':{'source_files':60,'native_translation_units':16,'native_dependency_files':40,'rust_compile_inputs':15,'native_archives':ARCHIVES,'legacy_root_graph':False,'elpis_dso_dependencies':0,'build_entry':'build.sh','source_root':'source','components':groups},'interfaces':{'model':['INSPECT','LOOKUP','READ_ROW','PROPOSE_ADAPT'],'operator':['STATUS','REVIEW','APPROVE','REJECT'],'operator_enrollment_wire':False,'private_rust_api':'DEV_ONLY','production_genesis':'EMPTY','observed_model_disconnect':'CANCEL_PENDING_RETAIN_COMMITTED','observed_operator_disconnect':'CANCEL_PENDING_READ_ONLY_SURVIVAL'},'publication':{'allowlist':sorted(META|set(EXTRA)|{'source/'+p for p in rows}),'unlicensed_crates':[],'public_baseline':'ba7cf4aaca6c52cc1d8f29cc5d4cdbe106f38a63','owner_authorization':True,'first_party_license_authorization':'APACHE_2_0_WITHIN_OWNER_RIGHTS','publication_authorization':True,'provenance_clearance':'OWNER_APPROVED_WITHIN_RIGHTS','source_deletion_authorized':False}}
-def validate(root,expected_manifest=PARENT_MANIFEST,expected_history=HISTORY_SHA):
+# Qualified successor source manifest. Historical parent identity remains immutable.
+SUCCESSOR_MANIFEST='08e6f2bb442b441b2e6f60b0ea42001b4e1108db33a110bc7fb3fffdf2b4d13d'
+
+def validate(root,expected_manifest=SUCCESSOR_MANIFEST,expected_history=HISTORY_SHA):
  assert root.is_dir() and not root.is_symlink(); b=(root/'source.sha256').read_bytes();assert sha(b)==expected_manifest
  rows=manifest(b);assert len(rows)==60 and not REMOVED&set(rows)
  assert files(root)==META|set(EXTRA)|{'source/'+p for p in rows},'package positive allowlist'

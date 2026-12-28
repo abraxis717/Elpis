@@ -78,7 +78,7 @@ impl Dispatcher {
         match self.core.cognitive_coordinate(){Ok(v) if v==p.coordinate=>{},Ok(_)=>return Decision::Refused(STALE),Err(e)=>return Decision::Refused(status(e))}
         let code=match self.core.cognitive_vertex(p.vertex){Ok(v)=>v,Err(e)=>return Decision::Refused(status(e))};
         // One exact native R97W episode; no caller-provided fuel or native token.
-        let budget=c::Budget([1,0,1,32,8,0,0,0,0,0,0,0]);
+        let budget=c::Budget([1,0,1,32,8,1,0,0,0,0,0,0]);
         if let Err(e)=self.core.cognitive_turn_start(&budget){self.fault();return Decision::Refused(status(e))}
         if let Err(e)=self.core.cognitive_begin(){if self.core.cognitive_turn_end().is_err(){self.fault();}return Decision::Refused(status(e))}
         let result=self.core.cognitive_adapt(code,&p.key,&p.record_id,&p.x,&p.y).and_then(|_|self.core.cognitive_commit());

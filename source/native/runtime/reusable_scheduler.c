@@ -72,3 +72,134 @@ gsc_rc gsc_workspace_bind(gsc_workspace *w,gds_state *st,const gd_index *idx,con
     w->bound=1;*out=s;return GSC_OK;
 fail:(void)gsc_workspace_clear(w);return rc;
 }
+
+
+/*
+ * Rebind an admitted, unexecuted scheduler to the
+ * owner's execution bank. Canonical topology and
+ * prepared frontier remain unchanged.
+ *
+ * The serialized owner must clear the workspace on
+ * failure. This operation never admits expenditure.
+ */
+gsc_rc gsc_workspace_rebind_prepared(
+    gsc_workspace *w,gds_state *st)
+{
+    if(!w||!st)return GSC_RANGE;
+
+    gsc_scheduler *s=&w->s;
+
+    if(!w->bound||s->busy||
+       s->status!=GSC_RUNNING||
+       s->rounds||s->visits)
+        return GSC_SESSION;
+
+    gds_stats stats;
+
+    if(gds_inspect(st,&stats)!=GDS_OK)
+        return GSC_INVARIANT;
+
+    if(stats.epoch!=s->epoch)
+        return GSC_STALE;
+
+    if(stats.width!=s->w||
+       stats.precision!=s->precision||
+       stats.resident<s->n)
+        return GSC_AUTHORITY;
+
+    /*
+     * Preparation remains valid only while its
+     * original source handles remain valid.
+     * Destination compatibility alone is insufficient.
+     */
+    double tmp[GDS_MAX_WIDTH];
+
+    for(uint32_t i=0;i<s->n;i++){
+        gsc_rc rc=state_rc(
+            gds_read(s->state,&s->hs[i],
+                     tmp,s->w)
+        );
+
+        if(rc)return rc;
+    }
+
+    if(st==s->state)
+        return GSC_OK;
+
+    /*
+     * Reuse the existing changed-handle buffer as
+     * temporary storage. Publish handles only after
+     * the complete execution-bank validation passes.
+     */
+    for(uint32_t i=0;i<s->n;i++){
+        gds_handle h;
+
+        gsc_rc rc=state_rc(
+            gds_handle_of(st,s->hs[i].vertex,&h)
+        );
+
+        if(rc)return rc;
+
+        rc=state_rc(gds_read(st,&h,tmp,s->w));
+
+        if(rc)return rc;
+
+        s->changed[i]=h;
+    }
+
+    memcpy(
+        s->hs,s->changed,
+        s->n*sizeof(*s->hs)
+    );
+
+    s->state=st;
+    s->epoch=stats.epoch;
+
+    return GSC_OK;
+}
+
+#include <stdint.h>
+#include <stddef.h>
+
+static int r1d_add(size_t *total,size_t value)
+{
+    if(value>SIZE_MAX-*total)return 0;
+    *total+=value;
+    return 1;
+}
+
+static int r1d_array(size_t *total,size_t count,size_t width)
+{
+    if(width && count>SIZE_MAX/width)return 0;
+    return r1d_add(total,count*width);
+}
+
+/* Native reusable transport workspace payload. */
+int ct_scheduler_payload_plan(
+    uint32_t capacity,uint32_t width,size_t *out)
+{
+    if(!out||!capacity||capacity>GSC_MAX_ENROLLED||
+       !width||width>GDS_MAX_WIDTH)return 0;
+
+    size_t n=capacity;
+    if(n>SIZE_MAX/6)return 0;
+
+    size_t m=6*n;
+    size_t total=sizeof(gsc_workspace);
+
+    if(!r1d_array(&total,n,sizeof(gds_handle))||
+       !r1d_array(&total,n,sizeof(gds_handle))||
+       !r1d_array(&total,m,sizeof(edge))||
+       !r1d_array(&total,n,sizeof(links))||
+       !r1d_array(&total,n,sizeof(uint32_t))||
+       !r1d_array(&total,n,1)||
+       !r1d_array(&total,m,1)||
+       !r1d_array(&total,n,width*sizeof(double))||
+       !r1d_array(&total,m,width*sizeof(double)))
+        return 0;
+
+    if(total>GSC_PAYLOAD_LIMIT)return 0;
+
+    *out=total;
+    return 1;
+}
