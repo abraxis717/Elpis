@@ -20,12 +20,20 @@ typedef struct {
 } tb_ledger;
 
 struct ct_runtime {
+    ct_cell_overlay cell_overlay;
+    ct_enrollment_overlay enrollment_overlay;
+    ct_enrollment_entry *enrollment_entries;
+    uint32_t enrollment_capacity;
+    ct_gds_compact gds_overlay;
+    ct_gds_workspace *gds_workspace;
+    ct_gds_enrollment gds_enrollment;
+    ct_gds_enrollment_workspace *gds_enrollment_workspace;
     hecs_funnel_state admission;
 
     gd_index *index; elpis_ecs_c_session *session; eve_store *evidence;
-    gds_state *state[2]; cgp_pool *pool[2];
+    gds_state *state; cgp_pool *pool;
     gsc_workspace *transport_workspace;
-    uint32_t live,failed,width,mode,owns_session; uint64_t token; size_t payload;
+    uint32_t failed,width,mode,owns_session; uint64_t token; size_t payload;
     elpis_ecs_c_session_coordinate borrowed_pin;
     tb_ledger ledger; tb_ledger *budget;
 };
@@ -92,7 +100,34 @@ static int tb_admit(ct_runtime*r,const eve_record*rec){
     b->sources[i].count++;return 0;
 }
 
-static cb_view view(const ct_runtime *r,unsigned i){return (cb_view){r->index,r->state[i],r->pool[i],r->evidence};}
+
+
+
+
+
+
+
+
+
+static cb_view ct_live_view(const ct_runtime *r)
+{
+    return (cb_view){
+        r->index,
+        r->state,
+        r->pool,
+        r->evidence
+    };
+}
+
+static cb_view ct_stage_view(const ct_runtime *r)
+{
+    return (cb_view){
+        r->index,
+        r->state,
+        r->pool,
+        r->evidence
+    };
+}
 static int current(const ct_runtime *r,const eve_coordinate *expected){
     if(!r||!expected)return CT_INVALID;
     eve_coordinate c;int rc=eve_coordinate_read(r->evidence,&c);if(rc)return rc;
@@ -100,7 +135,9 @@ static int current(const ct_runtime *r,const eve_coordinate *expected){
         c.session.instance==expected->session.instance&&c.session.generation==expected->session.generation&&
         !memcmp(c.session.session,expected->session.session,32)&&!memcmp(c.session.state_root,expected->session.state_root,32)?0:CT_STALE;
 }
-void ct_destroy(ct_runtime *r){if(r){gsc_workspace_destroy(r->transport_workspace);eve_destroy(r->evidence);for(unsigned i=0;i<2;i++){gds_destroy(r->state[i]);cgp_destroy(r->pool[i]);}gd_destroy(r->index);if(r->owns_session&&r->session)elpis_ecs_c_session_destroy(r->session);free(r);}}
+void ct_destroy(ct_runtime *r){if(r){gsc_workspace_destroy(r->transport_workspace);eve_destroy(r->evidence);ct_gds_workspace_destroy(r->gds_workspace);
+        ct_gds_enrollment_destroy(r->gds_enrollment_workspace);
+        gds_destroy(r->state);cgp_destroy(r->pool);gd_destroy(r->index);if(r->owns_session&&r->session)elpis_ecs_c_session_destroy(r->session);free(r->enrollment_entries);free(r);}}
 static int create_common(const ct_config *c,elpis_ecs_c_session *borrow,ct_runtime **out){
     if(!c||!out||!c->cells||c->cells>1024||!c->records||c->records>EVE_MAX_RECORDS||!c->links||c->links>EVE_MAX_LINKS||!c->width||c->width>GDS_MAX_WIDTH)return CT_INVALID;
     ct_runtime *r=calloc(1,sizeof *r);if(!r)return ELPIS_ECS_C_NOMEM;
@@ -109,11 +146,54 @@ static int create_common(const ct_config *c,elpis_ecs_c_session *borrow,ct_runti
     if(borrow){r->session=borrow;}else{r->owns_session=1;rc=elpis_ecs_c_session_create(&c->session,&r->session);if(rc)goto fail;}
     rc=eve_create(r->session,c->records,c->links,&r->evidence);if(rc)goto fail;
     r->width=c->width;r->payload=sizeof *r+gd_payload_bytes(r->index);
-    for(unsigned i=0;i<2;i++){
-        rc=gds_create(c->width,GDS_F64,c->cells,&r->state[i]);if(rc)goto fail;
-        rc=cgp_create(c->cells,&r->pool[i]);if(rc)goto fail;
-        gds_stats g;cgp_stats p;rc=gds_inspect(r->state[i],&g);if(rc)goto fail;rc=cgp_stats_read(r->pool[i],&p);if(rc)goto fail;r->payload+=g.payload_bytes+p.payload_bytes;
+
+    r->enrollment_capacity=c->cells;
+
+    r->enrollment_entries=calloc(
+        c->cells,sizeof(*r->enrollment_entries)
+    );
+
+    if(!r->enrollment_entries){
+        rc=ELPIS_ECS_C_NOMEM;
+        goto fail;
     }
+
+    r->payload+=
+        (size_t)c->cells*sizeof(*r->enrollment_entries);
+
+    rc=gds_create(c->width,GDS_F64,c->cells,&r->state);
+    if(rc)goto fail;
+
+    gds_stats g;
+    rc=gds_inspect(r->state,&g);
+    if(rc)goto fail;
+    r->payload+=g.payload_bytes;
+
+    size_t numerical=0,topology=0;
+
+    if(!ct_gds_workspace_plan(
+            c->width,GDS_F64,c->cells,&numerical) ||
+       !ct_gds_enrollment_plan(
+            c->width,GDS_F64,c->cells,&topology)){
+        rc=CT_INVARIANT;
+        goto fail;
+    }
+
+    rc=ct_gds_workspace_create(c->width,GDS_F64,c->cells,&r->gds_workspace);
+    if(rc!=GDS_OK)goto fail;
+    rc=ct_gds_enrollment_create(c->width,GDS_F64,c->cells,&r->gds_enrollment_workspace);
+    if(rc!=GDS_OK)goto fail;
+
+    r->payload+=numerical+topology;
+
+    rc=cgp_create(c->cells,&r->pool);
+    if(rc)goto fail;
+
+    cgp_stats p;
+    rc=cgp_stats_read(r->pool,&p);
+    if(rc)goto fail;
+
+    r->payload+=p.payload_bytes;
     eve_stats e;rc=eve_inspect(r->evidence,&e);if(rc)goto fail;r->payload+=e.payload_bytes;
     if(c->width==3){
         rc=gsc_workspace_reserve(c->cells,c->width,&r->transport_workspace);if(rc)goto fail;
@@ -135,8 +215,8 @@ int ct_coordinate(const ct_runtime *r,eve_coordinate *out){return r?eve_coordina
 int ct_vertex_code(const ct_runtime *r,uint32_t vertex,uint32_t *out){return r?gd_vertex_code(r->index,vertex,out):CT_INVALID;}
 int ct_stats_read(const ct_runtime *r,ct_stats *out){
     if(!r||!out)return CT_INVALID;
-    gds_stats g;cgp_stats p;eve_stats e;int rc=gds_inspect(r->state[r->live],&g);if(rc)return rc;
-    rc=cgp_stats_read(r->pool[r->live],&p);if(rc)return rc;rc=eve_inspect(r->evidence,&e);if(rc)return rc;
+    gds_stats g;cgp_stats p;eve_stats e;int rc=gds_inspect(r->state,&g);if(rc)return rc;
+    rc=cgp_stats_read(r->pool,&p);if(rc)return rc;rc=eve_inspect(r->evidence,&e);if(rc)return rc;
     *out=(ct_stats){g.resident,p.resident,e.records,e.locators,r->token!=0,r->failed,r->payload};return 0;
 }
 int ct_entity_at(const ct_runtime *r,uint32_t i,elpis_ecs_c_entity *out){return r&&out?elpis_ecs_c_session_entity_at(r->session,i,out):CT_INVALID;}
@@ -162,33 +242,21 @@ int ct_begin(ct_runtime *r,const eve_coordinate *e,uint64_t *out){
  * Transaction-local materialization state.
  * No additional allocation or persistent component.
  */
-#define CT_SHADOW_READY UINT32_C(0x80000000)
 
 static uint32_t ct_operation_mode(const ct_runtime *r)
 {
-    return r->mode & ~CT_SHADOW_READY;
+    return r->mode;
 }
 
-static void ct_operation_mode_set(ct_runtime *r,uint32_t mode)
+static void ct_operation_mode_set(
+    ct_runtime *r,uint32_t mode)
 {
-    r->mode=(r->mode & CT_SHADOW_READY)|mode;
+    r->mode=mode;
 }
 
-static int ct_prepare_shadow(ct_runtime *r)
-{
-    if(r->mode & CT_SHADOW_READY)return 0;
+static int poison(ct_runtime *r,int rc);
 
-    unsigned j=r->live^1u;
 
-    if(!ct_gds_copy(r->state[j],r->state[r->live]) ||
-       !ct_cgp_copy(r->pool[j],r->pool[r->live])){
-        r->failed=1;
-        return CT_INVARIANT;
-    }
-
-    r->mode|=CT_SHADOW_READY;
-    return 0;
-}
 
 static int active(ct_runtime *r,uint64_t t){
     if(!r)return CT_INVALID;
@@ -213,27 +281,62 @@ int ct_enroll(ct_runtime *r,uint64_t t,uint32_t code,const double *row,const dou
     rc=gd_resolve_code(r->index,code,&vertex);if(rc)return poison(r,rc);
     rc=tb_admit(r,rec);if(rc)return poison(r,rc);
     ct_operation_mode_set(r,1);
-    rc=ct_prepare_shadow(r);if(rc)return poison(r,rc);
-    unsigned j=r->live^1u;gds_handle g;cgp_handle c;eve_locator loc;
-    rc=gds_acquire(r->state[j],vertex,&g);if(rc)return poison(r,rc);
-    rc=gds_commit(r->state[j],&g,row,1,r->width);if(rc)return poison(r,rc);
-    rc=cgp_acquire(r->pool[j],vertex,initial,&c);if(rc)return poison(r,rc);
-    cb_view v=view(r,j);rc=cb_locator(&v,code,&loc);if(rc)return poison(r,rc);
-    return poison(r,cb_admit(&v,t,rec,&loc));
+    gds_handle g;
+    cgp_handle c;
+    eve_locator loc;
+
+    if(!r->gds_enrollment.ready){
+        if(!ct_gds_enrollment_begin(
+                &r->gds_enrollment,
+                r->state,
+                r->gds_enrollment_workspace))
+            return poison(r,CT_INVARIANT);
+    }
+
+    rc=ct_gds_enrollment_prepare(
+        &r->gds_enrollment,vertex,row,r->width,&g
+    );
+
+    if(rc)return poison(r,rc);
+
+    if(!r->enrollment_overlay.ready){
+
+        if(!ct_enrollment_begin(
+            &r->enrollment_overlay,
+            r->pool,
+            r->enrollment_entries,
+            r->enrollment_capacity
+        ))
+            return poison(r,CT_INVARIANT);
+    }
+
+    rc=ct_enrollment_prepare(
+        &r->enrollment_overlay,
+        vertex,initial,&c
+    );
+
+    if(rc)
+        return poison(r,rc);
+
+    cb_view v=ct_stage_view(r);rc=ct_enrollment_locator(&v,&r->enrollment_overlay,&r->gds_enrollment,code,&loc);if(rc)return poison(r,rc);
+    return poison(r,ct_enrollment_admit(&v,&r->enrollment_overlay,&r->gds_enrollment,t,rec,&loc));
 }
 int ct_attach(ct_runtime *r,uint64_t t,uint32_t code,const eve_record *rec){
     int rc=active(r,t);if(rc)return rc;
     if(ct_operation_mode(r)>=2)return poison(r,CT_MODE);
     if(!rec)return poison(r,CT_INVALID);
-    unsigned preflight=(r->mode & CT_SHADOW_READY)?(r->live^1u):r->live;
-    cb_view observed=view(r,preflight);eve_locator l;
-    rc=cb_locator(&observed,code,&l);if(rc)return poison(r,rc);
+
+    cb_view observed=ct_stage_view(r);eve_locator l;
+    rc=ct_enrollment_locator(&observed,&r->enrollment_overlay,&r->gds_enrollment,code,&l);if(rc)return poison(r,rc);
     rc=tb_admit(r,rec);if(rc)return poison(r,rc);
     ct_operation_mode_set(r,1);
-    rc=ct_prepare_shadow(r);if(rc)return poison(r,rc);
-    cb_view v=view(r,r->live^1u);
-    rc=cb_locator(&v,code,&l);if(rc)return poison(r,rc);
-    return poison(r,cb_admit(&v,t,rec,&l));
+    /*
+     * Evidence-only attachment does not mutate GDS or CGC.
+     * Preserve an existing enrollment shadow when present.
+     */
+    cb_view v=ct_stage_view(r);
+    rc=ct_enrollment_locator(&v,&r->enrollment_overlay,&r->gds_enrollment,code,&l);if(rc)return poison(r,rc);
+    return poison(r,ct_enrollment_admit(&v,&r->enrollment_overlay,&r->gds_enrollment,t,rec,&l));
 }
 _Static_assert(sizeof(double)==8 && DBL_MANT_DIG==53 && DBL_MAX_EXP==1024 && FLT_RADIX==2,"binary64 required");
 int ct_support_digest(const double *x,const double *y,uint8_t out[32]){
@@ -252,11 +355,55 @@ int ct_support_digest(const double *x,const double *y,uint8_t out[32]){
     }
     uint8_t digest[32];elpis_sha256_final(&h,digest);memcpy(out,digest,32);return 0;
 }
+
+static int ct_transaction_locator(
+    const ct_runtime *r,
+    const cb_view *v,
+    uint32_t code,
+    eve_locator *out)
+{
+    eve_locator l;
+    int rc=cb_locator(v,code,&l);
+    if(rc)return rc;
+
+    const ct_cell_overlay *o=&r->cell_overlay;
+
+    if(o->ready && l.vertex==o->handle.key){
+        const cgp_handle *h=&o->handle;
+
+        if(l.cell_owner!=h->owner ||
+           l.cell_epoch!=h->epoch ||
+           l.cell_generation!=h->generation ||
+           l.cell_slot!=h->slot ||
+           l.cell_key!=h->key ||
+           l.cell_revision!=o->revision)
+            return CB_STALE_LOCATOR;
+
+        cgr_info info;
+
+        rc=ct_cell_inspect(
+            o,&info
+        );
+
+        if(rc)return rc;
+
+        if(info.active ||
+           o->revision==UINT64_MAX ||
+           info.revision!=o->revision+1u)
+            return CB_INVARIANT;
+
+        l.cell_revision=info.revision;
+    }
+
+    *out=l;
+    return 0;
+}
+
 int ct_adapt(ct_runtime *r,uint64_t t,uint32_t code,const eve_key *key,const uint8_t id[32],const double *x,const double *y){
     int rc=active(r,t);if(rc)return rc;
     if(ct_operation_mode(r))return poison(r,CT_MODE);
     if(!key||!id||!x||!y)return poison(r,CT_INVALID);
-    cb_view live=view(r,r->live);
+    cb_view live=ct_live_view(r);
     eve_coordinate c;eve_locator old,next;eve_answer a;
     rc=eve_coordinate_read(r->evidence,&c);if(rc)return poison(r,rc);
     rc=cb_locator(&live,code,&old);if(rc)return poison(r,rc);
@@ -278,24 +425,35 @@ int ct_adapt(ct_runtime *r,uint64_t t,uint32_t code,const eve_key *key,const uin
     if(!a.records||a.distinct_conflict||memcmp(a.target,digest,32))return poison(r,CT_AUTHORITY);
     if(found!=1)return poison(r,CT_AUTHORITY);
     rc=tb_charge(r,(ct_turn_budget){.v={[TB_EPISODES]=1,[TB_ROWS]=CGR_SUPPORT,[TB_STEPS]=CGR_STEPS}});if(rc)return poison(r,rc);
-    rc=ct_prepare_shadow(r);if(rc)return poison(r,rc);
-    cb_view stage=view(r,r->live^1u);
-    rc=cb_validate(&stage,&old);if(rc)return poison(r,rc);
-    cgp_handle handle;rc=cgp_handle_of(stage.pool,old.vertex,&handle);if(rc)return poison(r,rc);
-    rc=cgp_begin(r->pool[r->live^1u],&handle);if(rc)return poison(r,rc);
-    rc=cgp_observe(r->pool[r->live^1u],&handle,t,x,y);if(rc)return poison(r,rc);
-    for(unsigned i=0;i<CGR_STEPS;i++){
-        rc=cgp_propose_update(r->pool[r->live^1u],&handle);if(rc)return poison(r,rc);
-        rc=cgp_learn(r->pool[r->live^1u],&handle);if(rc)return poison(r,rc);
-    }
-    rc=cgp_consolidate(r->pool[r->live^1u],&handle);if(rc)return poison(r,rc);
-    rc=cgp_reset_fast(r->pool[r->live^1u],&handle);if(rc)return poison(r,rc);
-    rc=cgp_commit(r->pool[r->live^1u],&handle);if(rc)return poison(r,rc);
-    rc=cb_locator(&stage,code,&next);if(rc)return poison(r,rc);
+
+cgp_handle handle;
+
+    rc=cgp_handle_of(live.pool,old.vertex,&handle);
+    if(rc)return poison(r,rc);
+
+    if(!ct_cell_materialize(
+        live.pool,
+        &handle,
+        &r->cell_overlay
+    ))return poison(r,CT_INVARIANT);
+
+    rc=ct_cell_adapt(
+        &r->cell_overlay,t,x,y
+    );
+
+    if(rc)return poison(r,rc);
+
+    cb_view stage=ct_stage_view(r);
+
+    rc=ct_transaction_locator(r,&stage,code,&next);
+    if(rc)return poison(r,rc);
+
     rc=ct_eve_rebind(r->evidence,t,&old,&next);if(rc)return poison(r,rc);
     ct_operation_mode_set(r,2);return 0;
 }
-typedef struct {const cgp_pool *pool;uint32_t mode;} ct_transport_context;
+typedef struct {const cgp_pool *pool;uint32_t mode;
+    const ct_cell_overlay *overlay;
+} ct_transport_context;
 static int ct_message(void *opaque,uint32_t arc,uint32_t u,uint32_t v,const double *row,uint32_t w,double *out){
     (void)arc;(void)v;
     const ct_transport_context *ctx=opaque;
@@ -303,6 +461,24 @@ static int ct_message(void *opaque,uint32_t arc,uint32_t u,uint32_t v,const doub
     if(ctx->mode==CT_TRANSPORT_IDENTITY){memcpy(out,row,3*sizeof(double));return 0;}
     cgp_handle h;int rc=cgp_handle_of(ctx->pool,u,&h);if(rc)return rc;
     const double x[5]={row[0],row[1],row[2],0.0,1.0};
+    if(ctx->overlay->ready &&
+       u==ctx->overlay->handle.key){
+
+        const cgp_handle *o=&ctx->overlay->handle;
+
+        if(h.owner!=o->owner ||
+           h.epoch!=o->epoch ||
+           h.generation!=o->generation ||
+           h.slot!=o->slot ||
+           h.key!=o->key)
+            return CB_STALE_LOCATOR;
+
+        return ct_cell_query(
+            ctx->overlay,
+            CGR_SLOW,x,1,out
+        );
+    }
+
     return cgp_query(ctx->pool,&h,CGR_SLOW,x,1,out);
 }
 static int ct_inbox(void *opaque,uint32_t vertex,const double *old,const gsc_message *messages,uint32_t n,uint32_t w,double *out){
@@ -320,11 +496,11 @@ int ct_propagate(ct_runtime *r,uint64_t t,const uint32_t *codes,uint32_t n,
     if(r->ledger.open){
         if(!limits.max_active||limits.max_active>GSC_MAX_ENROLLED||!limits.max_rounds||limits.max_rounds>GSC_MAX_ROUNDS||!limits.max_visits||limits.max_visits>GSC_MAX_VISITS)return poison(r,CT_FUEL);
     }
-    unsigned observed_bank=(r->mode & CT_SHADOW_READY)?(r->live^1u):r->live;
-    cb_view observed=view(r,observed_bank);
+
+    cb_view observed=ct_stage_view(r);
     gds_handle hs[GSC_MAX_ENROLLED];uint32_t vertices[GSC_MAX_ENROLLED];
     for(uint32_t i=0;i<n;i++){
-        eve_locator l;rc=cb_locator(&observed,codes[i],&l);if(rc)return poison(r,rc);
+        eve_locator l;rc=ct_transaction_locator(r,&observed,codes[i],&l);if(rc)return poison(r,rc);
         rc=gds_handle_of(observed.state,l.vertex,&hs[i]);if(rc)return poison(r,rc);
     }
     for(uint32_t i=0;i<ns;i++){rc=gd_resolve_code(r->index,seeds[i],&vertices[i]);if(rc)return poison(r,rc);}
@@ -337,8 +513,7 @@ int ct_propagate(ct_runtime *r,uint64_t t,const uint32_t *codes,uint32_t n,
      */
     rc=gsc_workspace_bind(
         r->transport_workspace,
-        r->state[(r->mode & CT_SHADOW_READY)
-            ? (r->live^1u) : r->live],
+        r->state,
         r->index,hs,n,arcs,m,limits,&s
     );
     if(rc)return poison(r,rc);
@@ -359,18 +534,38 @@ int ct_propagate(ct_runtime *r,uint64_t t,const uint32_t *codes,uint32_t n,
         if(rc)goto done;
     }
 
-    rc=ct_prepare_shadow(r);
-    if(rc)goto done;
+    /*
+     * Topology remains committed and immutable.
+     * Borrow only the transaction's numerical overlay.
+     */
+    if(r->gds_enrollment.ready ||
+       r->enrollment_overlay.ready ||
+       r->gds_overlay.ready){
+        rc=CT_INVARIANT;
+        goto done;
+    }
 
-    unsigned j=r->live^1u;
-    cb_view v=view(r,j);
+    if(!ct_gds_compact_begin(
+        &r->gds_overlay,
+        r->state,
+        r->gds_workspace
+    )){
+        rc=CT_INVARIANT;
+        goto done;
+    }
 
-    rc=gsc_workspace_rebind_prepared(
-        r->transport_workspace,r->state[j]
+    cb_view v=ct_stage_view(r);
+
+    rc=gsc_workspace_bind_overlay(
+        r->transport_workspace,
+        &r->gds_overlay
     );
     if(rc)goto done;
 
-    ct_transport_context ctx={v.pool,mode};gsc_stats result;
+    ct_transport_context ctx={
+        v.pool,mode,
+        &r->cell_overlay
+    };gsc_stats result;
     for(uint32_t i=0;i<limits.max_rounds;i++){
         gsc_round round;rc=gsc_step(s,ct_message,ct_inbox,&ctx,&round);if(rc)goto done;
         if(round.status==GSC_ACTIVE_BUDGET||round.status==GSC_ARC_BUDGET){rc=CT_FUEL;goto done;}
@@ -386,8 +581,101 @@ static int ct_commit_authoritative(ct_runtime *r,uint64_t t,eve_receipt *out){
     int rc=active(r,t);if(rc)return rc;if(!out)return poison(r,CT_INVALID);
     /* All staging work is done, no external access or concurrent callbacks.
      * Evidence commit is the last fallible call. Nothing after it can refuse. */
-    eve_receipt receipt;rc=eve_commit(r->evidence,t,&receipt);if(rc)return poison(r,rc);
-    if(r->mode & CT_SHADOW_READY){r->live^=1u;}r->token=0;r->failed=0;r->mode=0;*out=receipt;return 0;
+    if(r->cell_overlay.ready){
+
+        if(!ct_cell_publish_ready(
+               r->pool,
+               &r->cell_overlay
+           ))
+            return poison(r,CT_INVARIANT);
+    }
+
+    if(r->gds_overlay.ready){
+        if(r->gds_enrollment.ready ||
+           r->enrollment_overlay.ready ||
+           r->gds_overlay.live!=r->state ||
+           r->gds_overlay.scratch!=r->gds_workspace ||
+           !ct_gds_compact_publish_ready(
+               &r->gds_overlay
+           ))
+            return poison(r,CT_INVARIANT);
+    }
+
+    eve_receipt receipt;
+    if(r->enrollment_overlay.ready){
+
+        if(r->cell_overlay.ready ||
+           r->gds_overlay.ready ||
+           !r->gds_enrollment.ready ||
+            r->gds_enrollment.live!=r->state ||
+            r->gds_enrollment.scratch!=r->gds_enrollment_workspace ||
+            !ct_gds_enrollment_publish_ready(&r->gds_enrollment) ||
+            ct_gds_enrollment_count(&r->gds_enrollment)!=
+                r->enrollment_overlay.count ||
+           r->enrollment_overlay.live !=
+               r->pool ||
+           !ct_enrollment_publish_ready(
+               &r->enrollment_overlay
+           ))
+            return poison(r,CT_INVARIANT);
+    }
+
+if((r->gds_enrollment.ready!=0) !=
+       (r->enrollment_overlay.ready!=0))
+        return poison(r,CT_INVARIANT);
+
+    if(r->enrollment_overlay.ready){
+        for(uint32_t i=0;i<r->enrollment_overlay.count;i++){
+            const cgp_handle *cell=
+                &r->enrollment_overlay.entries[i].handle;
+            gds_handle state;
+
+            if(ct_gds_enrollment_handle_of(
+                    &r->gds_enrollment,cell->key,&state)!=GDS_OK)
+                return poison(r,CT_INVARIANT);
+
+            gds_handle committed;
+
+            if(gds_handle_of(
+                    r->state,cell->key,&committed)==GDS_OK)
+                return poison(r,CT_INVARIANT);
+        }
+    }
+
+    rc=eve_commit(r->evidence,t,&receipt);if(rc)return poison(r,rc);
+    if(r->cell_overlay.ready){
+        ct_cell_publish(
+            r->pool,
+            &r->cell_overlay
+        );
+    }
+
+    if(r->gds_overlay.ready)
+        ct_gds_compact_publish(
+            &r->gds_overlay,
+            r->state
+        );
+
+    ct_gds_compact_discard(&r->gds_overlay);
+
+    if(r->enrollment_overlay.ready){
+        ct_gds_enrollment_publish(&r->gds_enrollment,r->state);
+
+
+        ct_enrollment_publish(
+            r->pool,
+            &r->enrollment_overlay
+        );
+    }
+
+    ct_enrollment_discard(
+        &r->enrollment_overlay
+    );
+
+ct_cell_discard(&r->cell_overlay);
+
+    ct_gds_enrollment_discard(&r->gds_enrollment);
+    r->token=0;r->failed=0;r->mode=0;*out=receipt;return 0;
 }
 
 /*
@@ -508,14 +796,19 @@ int ct_commit(ct_runtime *r,uint64_t token,eve_receipt *out)
 int ct_abort(ct_runtime *r,uint64_t t){
     if(!r||!t||r->token!=t)return CT_TOKEN;
     int rc=eve_abort(r->evidence,t);if(rc)return rc;
+
+    ct_gds_compact_discard(&r->gds_overlay);
+    ct_enrollment_discard(&r->enrollment_overlay);
+    ct_gds_enrollment_discard(&r->gds_enrollment);
+    ct_cell_discard(&r->cell_overlay);
     r->token=0;r->failed=0;r->mode=0;return 0;
 }
-int ct_lookup(const ct_runtime *r,const eve_coordinate *e,const eve_key *k,eve_answer *out){if(!r)return CT_INVALID;int rc=tb_charge(r,(ct_turn_budget){.v={[TB_READS]=1}});if(rc)return rc;cb_view v=view(r,r->live);return cb_lookup(&v,e,k,out);}
+int ct_lookup(const ct_runtime *r,const eve_coordinate *e,const eve_key *k,eve_answer *out){if(!r)return CT_INVALID;int rc=tb_charge(r,(ct_turn_budget){.v={[TB_READS]=1}});if(rc)return rc;cb_view v=ct_live_view(r);return cb_lookup(&v,e,k,out);}
 int ct_read(const ct_runtime *r,const eve_coordinate *e,uint32_t code,double *row,uint32_t width,double *slow,double *fast,eve_locator *loc){
     if(!r||!row||!slow||!fast||!loc||width!=r->width)return CT_INVALID;
     int rc=tb_charge(r,(ct_turn_budget){.v={[TB_READS]=1}});if(rc)return rc;
     rc=current(r,e);if(rc)return rc;
-    cb_view v=view(r,r->live);eve_locator l;rc=cb_locator(&v,code,&l);if(rc)return rc;
+    cb_view v=ct_live_view(r);eve_locator l;rc=cb_locator(&v,code,&l);if(rc)return rc;
     gds_handle g; cgp_handle c;double tmp[GDS_MAX_WIDTH],s[CGR_PARAMS],f[CGR_PARAMS];
     rc=gds_handle_of(v.state,l.vertex,&g);if(rc)return rc;rc=cgp_handle_of(v.pool,l.vertex,&c);if(rc)return rc;
     rc=gds_read(v.state,&g,tmp,width);if(rc)return rc;rc=cgp_copy_bank(v.pool,&c,CGR_SLOW,s);if(rc)return rc;rc=cgp_copy_bank(v.pool,&c,CGR_FAST,f);if(rc)return rc;
@@ -572,11 +865,28 @@ int ct_residency_payload_plan(
        !r1d_add(&total,scheduler))
         return CT_INVARIANT;
 
-    for(unsigned i=0;i<2;i++){
-        if(!r1d_add(&total,state)||
-           !r1d_add(&total,pool))
-            return CT_INVARIANT;
-    }
+    size_t numerical=0,topology=0;
+
+    if(!ct_gds_workspace_plan(
+            width,GDS_F64,cells,&numerical) ||
+       !ct_gds_enrollment_plan(
+            width,GDS_F64,cells,&topology))
+        return CT_INVALID;
+
+    if(!r1d_add(&total,state) ||
+       !r1d_add(&total,numerical) ||
+       !r1d_add(&total,topology))
+        return CT_INVARIANT;
+
+    if(!r1d_add(&total,pool))
+        return CT_INVARIANT;
+
+
+    if(!r1d_add(
+        &total,
+        (size_t)cells*sizeof(ct_enrollment_entry)
+    ))
+        return CT_INVARIANT;
 
     *out=total;
     return 0;
