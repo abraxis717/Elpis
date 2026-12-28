@@ -101,6 +101,28 @@ EXTRA.update({
     'source/native/nanoGPT/tests/nanogpt_qual.c': '8b486b3962347905939a3d55e33252b6c643cdd7528e0a37cbfdb652abc3ebe4',
 })
 
+# GPTMONODROMY_M1: standalone experimental source; no change to sealed production build.
+EXTRA.update({
+    '.github/workflows/gptmonodromy.yml': '95cb122f4891bdabab5b1d1c44897c53e5bb49c68bde63ef4d48a2b838547ce3',
+    'source/native/GPTMonodromy/README.md': '76db51310849a43944236c6b13fd86b0a21f1020c7b0455431d68ef84f82bc10',
+    'source/native/GPTMonodromy/docs/M0_PROFILE.txt': '56817fabd34f5e352bc20533a0824fe910688664749486ce85f6daeda519c04c',
+    'source/native/GPTMonodromy/docs/M0_RESULTS.md': '713e81718c0e6bef487334862b71e69fa59b4962b8aed410c738060712aa4809',
+    'source/native/GPTMonodromy/include/elpis/gptmonodromy.h': 'e98d51bba368a401f10110e89489c2ab4e7f2192c6a90088886b16e398d4bdde',
+    'source/native/GPTMonodromy/include/m0.h': 'ad7753c1d7606a542f5d90913f60188baae7ee525e9234cb5364b53b8f40fe35',
+    'source/native/GPTMonodromy/integration/bridge.h': '340b51df1858081d51d76b9297a0fc0ecf210c7ce65d0e78a1a4e1a36df8610e',
+    'source/native/GPTMonodromy/integration/owner.inc': 'b2d2e11187623b8ca8faffc905e54e579eca5c1cb03aaf67124ee42773665b28',
+    'source/native/GPTMonodromy/run.sh': '9d1f7b6b6a4f7a7724792740ad78be3491691db6d4131e0ec45c110eca28f40a',
+    'source/native/GPTMonodromy/src/m0.c': '7285757ed00235ade1b6fca09b056b97e76cb6972ad86a7c4d95cddf8a1f2e0c',
+    'source/native/GPTMonodromy/tests/audit.c': '6690a4078aaf587021085ca9feea6acb5f81ee33ac335f1e2ce5fdc1035b4717',
+    'source/native/GPTMonodromy/tests/bench.c': '410866ac41e2c62494769c8b2067e2269b37b70e48594094f374c65db43eb8da',
+    'source/native/GPTMonodromy/tests/check.sh': '4b46e655659839a7861e8b71df15ff765b4b14a2308b2654a00ecafd3008c3d5',
+    'source/native/GPTMonodromy/tests/oracle.py': 'c3462278b18079d94195c9f5df65f06f14aecb7e00d9c1a8d1b92780e9ffd3db',
+    'source/native/GPTMonodromy/tests/owner.rs': 'e5533d480378624b7f3d3efeb8292e021cf420298261a5736cdeac56c54aefd6',
+    'source/native/GPTMonodromy/tests/sanitize.sh': '11f3d93973fc26c0c9fa1e9ce65af53ba4f5c378279a032825e09927b365f93a',
+    'source/native/GPTMonodromy/tests/verify.c': '283168ec5ec6592cb6c6d4fd2d6167f8b884e07ef81a39b25faeeffab5c3f1bd',
+    'source/native/nanoGPT/src/gptmonodromy_address.c': '824fde7e6f19ffc5f708b8754d31204054d06f9ff6662767d5d3eeed07fc0324',
+})
+
 def sha(b):return hashlib.sha256(b).hexdigest()
 def digest(p):return sha(p.read_bytes())
 def manifest(b):

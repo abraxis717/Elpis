@@ -1,0 +1,8 @@
+Elpis M0 version 1
+vertex-code abe96202b554608bd8f5e702b70459daaaf4ab33eb7dfd058723fd4d1724f51b
+edges 712a8fc3d94685aeb614456ba8c88f6df7e6c6ea8a4c19e86d4d3865ad014231
+S3 lexicographic 012 021 102 120 201 210
+root 0 cap 512 reverse xor 1
+I 1 identity
+G 2 g(v)=v%6 inverse(g(u)) then g(v)
+M 3 default 0 even-arc 122=2 2496=1 odd=inverse
