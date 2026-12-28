@@ -1,0 +1,26 @@
+name: GPTMonodromy standalone qualification
+on:
+  pull_request:
+    paths:
+      - 'source/native/GPTMonodromy/**'
+      - 'source/native/nanoGPT/src/gptmonodromy_address.c'
+      - '.github/workflows/gptmonodromy.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-owner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain and workspace
+        run: |
+          clang --version
+          rustc --version
+          cargo --version
+      - name: Qualified standalone kernel and owner
+        env:
+          CC: clang
+          CARGO_BUILD_JOBS: '1'
+        run: bash source/native/GPTMonodromy/run.sh "$GITHUB_WORKSPACE"
