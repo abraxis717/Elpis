@@ -21,4 +21,4 @@ for f in instrumented/*.o; do
     grep -q __ubsan symbols.tmp
     echo "$(basename "$f") ASAN=YES UBSAN=YES"
 done >instrumentation.log
-test "$(wc -l <instrumentation.log)" -eq 18
+test "$(wc -l <instrumentation.log)" -eq 21

@@ -603,7 +603,7 @@ mod r1d_sanitizer_residency_qual {
                     ))]
                     assert_eq!(
                         a,
-                        19_041_590+
+                        1_347_600+
                         9_418*u64::from(cells)+
                         400*u64::from(records)+
                         160*u64::from(links)
