@@ -130,6 +130,7 @@ ngpt_status ngpt_infer(const ngpt_weights *w,
     for(i=0;i<NGPT_MODES;i++)next.logits[i]=scores[i];
     next.mode=chosen;
     next.margin=scores[chosen]-scores[runner];
+    if(!isfinite(next.margin))return NGPT_NONFINITE;
     *out=next;
     return NGPT_OK;
 }
@@ -150,7 +151,8 @@ ngpt_status ngpt_governor_propose(
         return NGPT_UNQUALIFIED;
     st=ngpt_infer(governor->weights,events,count,scratch,&d);
     if(st!=NGPT_OK)return st;
-    if(d.margin<governor->min_margin || d.mode==HECS_FUNNEL_HOLD)
+    if(d.margin<=0.f || d.margin<governor->min_margin ||
+       d.mode==HECS_FUNNEL_HOLD)
         return NGPT_ABSTAIN;
     memset(&req,0,sizeof(req));
     req.kind=HECS_FUNNEL_MODE_REQUEST;

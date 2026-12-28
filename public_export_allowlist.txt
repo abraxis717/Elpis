@@ -107,7 +107,9 @@ source/native/geodome/state/src/geodome_state.c
 source/native/nanoGPT/README.md
 source/native/nanoGPT/build.sh
 source/native/nanoGPT/include/elpis/nanogpt.h
+source/native/nanoGPT/include/elpis/nanogpt_native.h
 source/native/nanoGPT/src/nanogpt.c
+source/native/nanoGPT/src/nanogpt_native.c
 source/native/nanoGPT/tests/nanogpt_qual.c
 source/native/runtime/Cargo.toml
 source/native/runtime/borrowed.h

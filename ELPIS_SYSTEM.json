@@ -11,7 +11,7 @@
   "authority": {
     "legacy_commit": "f8f53a55cc935c9a61e902fc7e2c5130ca9b68a0",
     "parent_result_sha256": "128ebba2be5b169db171517a5208a623ecf01c00de08a283bb88191b03ad2a27",
-    "source_manifest_sha256": "b1e2d16a93dac4442a89d2f502f9ea7786e5382e036cd76392946986815ce2ee",
+    "source_manifest_sha256": "08e6f2bb442b441b2e6f60b0ea42001b4e1108db33a110bc7fb3fffdf2b4d13d",
     "historical_mission_sha256": "4ebd46c2cc2d3727186adf51b0d68f6f27e2f1864a56bdc92e3b9d771b683a41",
     "amendment_sha256": "e6120a782d0a713f287933f9bac02a3d2b36d4fa2ff21f33c6a7cbfd07c7ceb6",
     "build_declaration_sha256": "b12c55860ab938aaedb8206f153e72ad8e6df7b4ba4e54a0e4649de6ff31f4ce"
@@ -299,7 +299,9 @@
       "source/native/nanoGPT/README.md",
       "source/native/nanoGPT/build.sh",
       "source/native/nanoGPT/include/elpis/nanogpt.h",
+      "source/native/nanoGPT/include/elpis/nanogpt_native.h",
       "source/native/nanoGPT/src/nanogpt.c",
+      "source/native/nanoGPT/src/nanogpt_native.c",
       "source/native/nanoGPT/tests/nanogpt_qual.c",
       "source/native/runtime/Cargo.toml",
       "source/native/runtime/borrowed.h",

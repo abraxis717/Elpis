@@ -10,6 +10,51 @@
  * OR one explicit bounded frozen-weight transport pass. An adaptation may
  * be followed by exactly one CGC transport pass in the same transaction. */
 typedef struct ct_runtime ct_runtime;
+
+/*
+ * Read-only governor observation.
+ * This snapshot is advisory, never an execution permit.
+ * The native owner must revalidate it before admission.
+ */
+#define CT_GOVERNOR_ABI 1u
+#define CT_GOVERNOR_MODE_HOLD 1u
+#define CT_GOVERNOR_MODE_OBSERVE 2u
+#define CT_GOVERNOR_MODE_REFINE 4u
+#define CT_GOVERNOR_MODE_CONSERVE 8u
+
+typedef struct {
+    eve_coordinate coordinate;
+    uint64_t admission_revision;
+    uint64_t transaction;
+    uint64_t remaining[12];
+    uint32_t abi;
+    uint32_t mode;
+    uint32_t turn_open;
+    uint32_t poisoned;
+    uint32_t eligible_modes;
+    uint32_t reserved;
+} ct_governor_observation;
+
+int ct_governor_observe(
+    const ct_runtime *r,
+    ct_governor_observation *out);
+
+/*
+ * Admit an advisory operational mode against the
+ * original owner observation.
+ *
+ * Success does not grant permission to execute a
+ * concrete cognitive operation.
+ *
+ * HOLD and an already-current eligible mode are
+ * nonmutating outcomes.
+ */
+int ct_governor_admit_mode(
+    ct_runtime *r,
+    const ct_governor_observation *observed,
+    uint32_t requested_mode);
+
+
 enum { CT_INVALID=300,CT_BUSY=301,CT_TOKEN=302,CT_POISONED=303,CT_STALE=304,CT_INVARIANT=305,CT_AUTHORITY=306,CT_MODE=307,CT_FUEL=308 };
 typedef struct { uint32_t cells,records,links,width; elpis_ecs_c_session_config session; } ct_config;
 typedef struct { uint32_t physical,adaptive,records,links,open,poisoned; size_t component_payload; } ct_stats;

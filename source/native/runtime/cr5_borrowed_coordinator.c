@@ -32,12 +32,38 @@ struct ct_runtime {
 int ct_budget_open(const ct_runtime*r){return r&&r->ledger.open;}
 int ct_budget_start(ct_runtime*r,const ct_turn_budget*limit){
     if(!r||!limit)return CT_INVALID;
-    if(r->token||r->ledger.open)return CT_BUSY;
+    if(r->token||r->ledger.open||
+       r->admission.busy)return CT_BUSY;
+
+    /*
+     * Reserve revision headroom for turn closure.
+     * Publication must preserve that headroom.
+     */
+    if(!r->admission.revision||
+       r->admission.revision>=UINT64_MAX-1u)
+        return CT_INVARIANT;
     for(unsigned i=0;i<TB_N;i++)if(limit->v[i]>tb_ceiling.v[i])return CT_FUEL;
     elpis_ecs_c_session_coordinate pin;int rc=elpis_ecs_c_session_read_coordinate(r->session,&pin);if(rc)return rc;
-    memset(&r->ledger,0,sizeof r->ledger);r->ledger.limit=*limit;r->ledger.pin=pin;r->ledger.open=1;return 0;
+    memset(&r->ledger,0,sizeof r->ledger);r->ledger.limit=*limit;r->ledger.pin=pin;r->ledger.open=1;
+    r->admission.revision++;
+    return 0;
 }
-int ct_budget_end(ct_runtime*r){if(!r||!r->ledger.open)return CT_INVALID;if(r->token)return CT_BUSY;memset(&r->ledger,0,sizeof r->ledger);return 0;}
+int ct_budget_end(ct_runtime*r)
+{
+    if(!r||!r->ledger.open)return CT_INVALID;
+    if(r->token||r->admission.busy)return CT_BUSY;
+
+    memset(&r->ledger,0,sizeof r->ledger);
+
+    /*
+     * Cleanup must remain available at exhaustion.
+     * Saturation permanently disables new admissions.
+     */
+    if(r->admission.revision<UINT64_MAX)
+        r->admission.revision++;
+
+    return 0;
+}
 int ct_budget_usage(const ct_runtime*r,ct_turn_budget*out){if(!r||!out||!r->ledger.open)return CT_INVALID;*out=r->ledger.used;return 0;}
 /* Pointer to ledger is intentionally mutable through a const cognitive view:
  * queries do not mutate cognitive data but must charge the owning turn. */
@@ -126,8 +152,8 @@ int ct_source_transition(ct_runtime *r,const elpis_ecs_c_session_coordinate *e,c
 int ct_begin(ct_runtime *r,const eve_coordinate *e,uint64_t *out){
     if(!r||!out)return CT_INVALID;
     if(r->token)return CT_BUSY;
-    int rc=tb_charge(r,(ct_turn_budget){.v={[TB_TX]=1}});if(rc)return rc;
-    rc=current(r,e);if(rc)return rc;
+    int rc=current(r,e);if(rc)return rc;
+    rc=tb_charge(r,(ct_turn_budget){.v={[TB_TX]=1}});if(rc)return rc;
     uint64_t t;rc=eve_begin(r->evidence,e,&t);if(rc)return rc;
     r->borrowed_pin=e->session;r->token=t;r->failed=0;r->mode=0;*out=t;return 0;
 }
@@ -182,12 +208,13 @@ static int poison(ct_runtime *r,int rc){if(rc)r->failed=1;return rc;}
 int ct_enroll(ct_runtime *r,uint64_t t,uint32_t code,const double *row,const double *initial,const eve_record *rec){
     int rc=active(r,t);if(rc)return rc;
     if(ct_operation_mode(r)>=2)return poison(r,CT_MODE);
-    ct_operation_mode_set(r,1);
-    rc=tb_admit(r,rec);if(rc)return poison(r,rc);
     if(!row||!initial||!rec)return poison(r,CT_INVALID);
-    rc=ct_prepare_shadow(r);if(rc)return poison(r,rc);
-    unsigned j=r->live^1u;uint32_t vertex;gds_handle g;cgp_handle c;eve_locator loc;
+    uint32_t vertex;
     rc=gd_resolve_code(r->index,code,&vertex);if(rc)return poison(r,rc);
+    rc=tb_admit(r,rec);if(rc)return poison(r,rc);
+    ct_operation_mode_set(r,1);
+    rc=ct_prepare_shadow(r);if(rc)return poison(r,rc);
+    unsigned j=r->live^1u;gds_handle g;cgp_handle c;eve_locator loc;
     rc=gds_acquire(r->state[j],vertex,&g);if(rc)return poison(r,rc);
     rc=gds_commit(r->state[j],&g,row,1,r->width);if(rc)return poison(r,rc);
     rc=cgp_acquire(r->pool[j],vertex,initial,&c);if(rc)return poison(r,rc);
@@ -197,10 +224,15 @@ int ct_enroll(ct_runtime *r,uint64_t t,uint32_t code,const double *row,const dou
 int ct_attach(ct_runtime *r,uint64_t t,uint32_t code,const eve_record *rec){
     int rc=active(r,t);if(rc)return rc;
     if(ct_operation_mode(r)>=2)return poison(r,CT_MODE);
-    ct_operation_mode_set(r,1);
+    if(!rec)return poison(r,CT_INVALID);
+    unsigned preflight=(r->mode & CT_SHADOW_READY)?(r->live^1u):r->live;
+    cb_view observed=view(r,preflight);eve_locator l;
+    rc=cb_locator(&observed,code,&l);if(rc)return poison(r,rc);
     rc=tb_admit(r,rec);if(rc)return poison(r,rc);
+    ct_operation_mode_set(r,1);
     rc=ct_prepare_shadow(r);if(rc)return poison(r,rc);
-    cb_view v=view(r,r->live^1u);eve_locator l;rc=cb_locator(&v,code,&l);if(rc)return poison(r,rc);
+    cb_view v=view(r,r->live^1u);
+    rc=cb_locator(&v,code,&l);if(rc)return poison(r,rc);
     return poison(r,cb_admit(&v,t,rec,&l));
 }
 _Static_assert(sizeof(double)==8 && DBL_MANT_DIG==53 && DBL_MAX_EXP==1024 && FLT_RADIX==2,"binary64 required");
@@ -224,23 +256,28 @@ int ct_adapt(ct_runtime *r,uint64_t t,uint32_t code,const eve_key *key,const uin
     int rc=active(r,t);if(rc)return rc;
     if(ct_operation_mode(r))return poison(r,CT_MODE);
     if(!key||!id||!x||!y)return poison(r,CT_INVALID);
-    rc=tb_charge(r,(ct_turn_budget){.v={[TB_EPISODES]=1,[TB_ROWS]=CGR_SUPPORT,[TB_STEPS]=CGR_STEPS}});if(rc)return poison(r,rc);
-    uint8_t digest[32];rc=ct_support_digest(x,y,digest);if(rc)return poison(r,rc);
     cb_view live=view(r,r->live);
     eve_coordinate c;eve_locator old,next;eve_answer a;
     rc=eve_coordinate_read(r->evidence,&c);if(rc)return poison(r,rc);
     rc=cb_locator(&live,code,&old);if(rc)return poison(r,rc);
-    rc=cb_lookup(&live,&c,key,&a);if(rc)return poison(r,rc);
-    if(!a.records||a.distinct_conflict||memcmp(a.target,digest,32))return poison(r,CT_AUTHORITY);
+    uint8_t digest[32];rc=ct_support_digest(x,y,digest);if(rc)return poison(r,rc);
+    rc=tb_charge(r,(ct_turn_budget){.v={[TB_READS]=1}});if(rc)return poison(r,rc);
+    rc=eve_lookup(r->evidence,&c,key,&a);if(rc)return poison(r,rc);
+    if(a.locators>EVE_MAX_LINKS||a.records>EVE_MAX_RECORDS)return poison(r,CB_INVARIANT);
     unsigned found=0;
     for(uint32_t offset=0;offset<a.locators;){
         eve_member page[16];uint32_t n=0,limit=a.locators-offset;if(limit>16)limit=16;
         rc=eve_page(r->evidence,&c,key,offset,limit,page,&n);if(rc)return poison(r,rc);
-        if(n!=limit)return poison(r,CT_INVARIANT);
-        for(uint32_t j=0;j<n;j++)if(page[j].locator.vertex==old.vertex&&!memcmp(page[j].record.id,id,32))found++;
+        if(n!=limit)return poison(r,CB_INVARIANT);
+        for(uint32_t j=0;j<n;j++){
+            rc=cb_validate(&live,&page[j].locator);if(rc)return poison(r,rc);
+            if(page[j].locator.vertex==old.vertex&&!memcmp(page[j].record.id,id,32))found++;
+        }
         offset+=n;
     }
+    if(!a.records||a.distinct_conflict||memcmp(a.target,digest,32))return poison(r,CT_AUTHORITY);
     if(found!=1)return poison(r,CT_AUTHORITY);
+    rc=tb_charge(r,(ct_turn_budget){.v={[TB_EPISODES]=1,[TB_ROWS]=CGR_SUPPORT,[TB_STEPS]=CGR_STEPS}});if(rc)return poison(r,rc);
     rc=ct_prepare_shadow(r);if(rc)return poison(r,rc);
     cb_view stage=view(r,r->live^1u);
     rc=cb_validate(&stage,&old);if(rc)return poison(r,rc);
@@ -282,18 +319,57 @@ int ct_propagate(ct_runtime *r,uint64_t t,const uint32_t *codes,uint32_t n,
     if(!codes||!seeds||!out||!n||n>GSC_MAX_ENROLLED||!ns||ns>n||m>6*n||(!arcs&&m)||r->width!=3||mode>CT_TRANSPORT_CGC)return poison(r,CT_INVALID);
     if(r->ledger.open){
         if(!limits.max_active||limits.max_active>GSC_MAX_ENROLLED||!limits.max_rounds||limits.max_rounds>GSC_MAX_ROUNDS||!limits.max_visits||limits.max_visits>GSC_MAX_VISITS)return poison(r,CT_FUEL);
-        rc=tb_charge(r,(ct_turn_budget){.v={[TB_PANEL]=n,[TB_ARCS]=m,[TB_SEEDS]=ns,[TB_ROUNDS]=limits.max_rounds,[TB_VISITS]=limits.max_visits,[TB_ACTIVE_ROUNDS]=(uint64_t)limits.max_active*limits.max_rounds}});if(rc)return poison(r,rc);
     }
-    rc=ct_prepare_shadow(r);if(rc)return poison(r,rc);
-    unsigned j=r->live^1u;cb_view v=view(r,j);
+    unsigned observed_bank=(r->mode & CT_SHADOW_READY)?(r->live^1u):r->live;
+    cb_view observed=view(r,observed_bank);
     gds_handle hs[GSC_MAX_ENROLLED];uint32_t vertices[GSC_MAX_ENROLLED];
     for(uint32_t i=0;i<n;i++){
-        eve_locator l;rc=cb_locator(&v,codes[i],&l);if(rc)return poison(r,rc);
-        rc=gds_handle_of(v.state,l.vertex,&hs[i]);if(rc)return poison(r,rc);
+        eve_locator l;rc=cb_locator(&observed,codes[i],&l);if(rc)return poison(r,rc);
+        rc=gds_handle_of(observed.state,l.vertex,&hs[i]);if(rc)return poison(r,rc);
     }
     for(uint32_t i=0;i<ns;i++){rc=gd_resolve_code(r->index,seeds[i],&vertices[i]);if(rc)return poison(r,rc);}
-    gsc_scheduler *s=NULL;rc=gsc_workspace_bind(r->transport_workspace,r->state[j],r->index,hs,n,arcs,m,limits,&s);if(rc)return poison(r,rc);
-    rc=gsc_start(s,vertices,ns);if(rc)goto done;
+    gsc_scheduler *s=NULL;
+
+    /*
+     * Prepare topology and seed frontier against the
+     * currently authoritative transaction view.
+     * Neither operation mutates geometric cell state.
+     */
+    rc=gsc_workspace_bind(
+        r->transport_workspace,
+        r->state[(r->mode & CT_SHADOW_READY)
+            ? (r->live^1u) : r->live],
+        r->index,hs,n,arcs,m,limits,&s
+    );
+    if(rc)return poison(r,rc);
+
+    rc=gsc_start(s,vertices,ns);
+    if(rc)goto done;
+
+    if(r->ledger.open){
+        rc=tb_charge(r,(ct_turn_budget){.v={
+            [TB_PANEL]=n,
+            [TB_ARCS]=m,
+            [TB_SEEDS]=ns,
+            [TB_ROUNDS]=limits.max_rounds,
+            [TB_VISITS]=limits.max_visits,
+            [TB_ACTIVE_ROUNDS]=
+                (uint64_t)limits.max_active*limits.max_rounds
+        }});
+        if(rc)goto done;
+    }
+
+    rc=ct_prepare_shadow(r);
+    if(rc)goto done;
+
+    unsigned j=r->live^1u;
+    cb_view v=view(r,j);
+
+    rc=gsc_workspace_rebind_prepared(
+        r->transport_workspace,r->state[j]
+    );
+    if(rc)goto done;
+
     ct_transport_context ctx={v.pool,mode};gsc_stats result;
     for(uint32_t i=0;i<limits.max_rounds;i++){
         gsc_round round;rc=gsc_step(s,ct_message,ct_inbox,&ctx,&round);if(rc)goto done;
@@ -382,6 +458,11 @@ int ct_commit(ct_runtime *r,uint64_t token,eve_receipt *out)
 
     if(!token || token!=r->token)
         return CT_TOKEN;
+
+    if(r->ledger.open&&
+       r->admission.revision>=UINT64_MAX-1u)
+        return CT_INVARIANT;
+
 
     ctx.runtime=r;
     ctx.receipt=out;
@@ -499,4 +580,219 @@ int ct_residency_payload_plan(
 
     *out=total;
     return 0;
+}
+
+
+/*
+ * Governor observations are produced only within the
+ * serialized native owner domain.
+ *
+ * Mode eligibility does not authorize concrete work.
+ * REFINE requires a separately admitted operation.
+ */
+int ct_governor_observe(
+    const ct_runtime *r,
+    ct_governor_observation *out)
+{
+    ct_governor_observation next;
+    unsigned i;
+    int rc;
+
+    if(!r||!out)return CT_INVALID;
+    if(r->admission.busy)return CT_INVALID;
+    if(!r->admission.revision)return CT_INVARIANT;
+
+    memset(&next,0,sizeof(next));
+
+    rc=eve_coordinate_read(
+        r->evidence,&next.coordinate);
+    if(rc)return rc;
+
+    next.abi=CT_GOVERNOR_ABI;
+    next.admission_revision=r->admission.revision;
+    next.transaction=r->token;
+    next.mode=r->admission.mode;
+    next.turn_open=r->ledger.open!=0;
+    next.poisoned=r->failed!=0;
+
+    next.eligible_modes=CT_GOVERNOR_MODE_HOLD;
+
+    if(r->ledger.open){
+        elpis_ecs_c_session_coordinate c;
+
+        rc=elpis_ecs_c_session_read_coordinate(
+            r->session,&c);
+        if(rc)return rc;
+
+        if(c.instance!=r->ledger.pin.instance||
+           c.generation!=r->ledger.pin.generation||
+           memcmp(c.session,r->ledger.pin.session,32)||
+           memcmp(c.state_root,r->ledger.pin.state_root,32))
+            return CT_STALE;
+
+        for(i=0;i<12u;i++){
+            if(r->ledger.used.v[i]>r->ledger.limit.v[i])
+                return CT_INVARIANT;
+
+            next.remaining[i]=
+                r->ledger.limit.v[i]-r->ledger.used.v[i];
+        }
+    }
+
+    /*
+     * Conservative initial eligibility:
+     * mode transitions occur only between turns.
+     * REFINE remains unavailable until a concrete
+     * refinement operation has been qualified.
+     */
+    if(!next.transaction&&!next.turn_open&&
+       !next.poisoned&&
+       next.admission_revision!=UINT64_MAX){
+        next.eligible_modes|=
+            CT_GOVERNOR_MODE_OBSERVE|
+            CT_GOVERNOR_MODE_CONSERVE;
+    }
+
+    *out=next;
+    return 0;
+}
+
+
+/*
+ * Compare semantic fields rather than object padding.
+ * All observation fields are owner-derived.
+ */
+static int ct_governor_observation_equal(
+    const ct_governor_observation *a,
+    const ct_governor_observation *b)
+{
+    return
+        !memcmp(a->coordinate.session.session,
+                b->coordinate.session.session,32)&&
+        a->coordinate.session.instance==
+            b->coordinate.session.instance&&
+        a->coordinate.session.generation==
+            b->coordinate.session.generation&&
+        !memcmp(a->coordinate.session.state_root,
+                b->coordinate.session.state_root,32)&&
+        a->coordinate.store_instance==
+            b->coordinate.store_instance&&
+        a->coordinate.revision==
+            b->coordinate.revision&&
+        a->admission_revision==b->admission_revision&&
+        a->transaction==b->transaction&&
+        !memcmp(a->remaining,b->remaining,
+                sizeof a->remaining)&&
+        a->abi==b->abi&&
+        a->mode==b->mode&&
+        a->turn_open==b->turn_open&&
+        a->poisoned==b->poisoned&&
+        a->eligible_modes==b->eligible_modes&&
+        a->reserved==b->reserved;
+}
+
+int ct_governor_admit_mode(
+    ct_runtime *r,
+    const ct_governor_observation *observed,
+    uint32_t requested_mode)
+{
+    ct_governor_observation actual;
+    ct_commit_admission_context ctx;
+    hecs_native_request request;
+    hecs_funnel_status admission;
+    uint32_t eligibility;
+    int rc;
+
+    if(!r||!observed)return CT_INVALID;
+
+    switch(requested_mode){
+        case HECS_FUNNEL_HOLD:
+            eligibility=CT_GOVERNOR_MODE_HOLD;
+            break;
+        case HECS_FUNNEL_OBSERVE:
+            eligibility=CT_GOVERNOR_MODE_OBSERVE;
+            break;
+        case HECS_FUNNEL_REFINE:
+            eligibility=CT_GOVERNOR_MODE_REFINE;
+            break;
+        case HECS_FUNNEL_CONSERVE:
+            eligibility=CT_GOVERNOR_MODE_CONSERVE;
+            break;
+        default:
+            return CT_INVALID;
+    }
+
+    if(observed->abi!=CT_GOVERNOR_ABI||
+       observed->reserved)
+        return CT_INVALID;
+
+    rc=ct_governor_observe(r,&actual);
+    if(rc)return rc;
+
+    if(!ct_governor_observation_equal(
+        observed,&actual))
+        return CT_STALE;
+
+    /*
+     * HOLD is abstention, never a request to
+     * overwrite the current operational mode.
+     */
+    if(requested_mode==HECS_FUNNEL_HOLD)
+        return 0;
+
+    if(actual.transaction||actual.turn_open||
+       actual.poisoned)
+        return CT_BUSY;
+
+    if(actual.admission_revision==UINT64_MAX)
+        return CT_INVARIANT;
+
+    if(!(actual.eligible_modes&eligibility))
+        return CT_AUTHORITY;
+
+    if(actual.mode==requested_mode)
+        return 0;
+
+    /*
+     * Preserve the original observation. Do not
+     * restamp a proposal with a newer revision.
+     */
+    memset(&request,0,sizeof request);
+
+    memcpy(&request.coordinate,
+           &observed->coordinate,
+           sizeof request.coordinate);
+
+    request.admission_revision=
+        observed->admission_revision;
+
+    request.transaction=observed->transaction;
+    request.operation=HECS_NATIVE_MODE;
+    request.mode=requested_mode;
+
+    ctx.runtime=r;
+    ctx.receipt=NULL;
+    ctx.result=0;
+
+    admission=hecs_native_admit(
+        &r->admission,
+        &ctx,
+        ct_commit_admission_sample,
+        NULL,
+        &request
+    );
+
+    if(admission==HECS_FUNNEL_OK)return 0;
+    if(ctx.result)return ctx.result;
+
+    switch(admission){
+        case HECS_FUNNEL_STALE:
+            return CT_STALE;
+        case HECS_FUNNEL_EXHAUSTED:
+            return CT_INVARIANT;
+        case HECS_FUNNEL_OWNER_FAILED:
+            return CT_AUTHORITY;
+        default:
+            return CT_INVALID;
+    }
 }

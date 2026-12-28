@@ -10,5 +10,10 @@ gsc_rc gsc_workspace_reserve(uint32_t capacity,uint32_t width,gsc_workspace **ou
 void gsc_workspace_destroy(gsc_workspace *w);
 size_t gsc_workspace_bytes(const gsc_workspace *w);
 gsc_rc gsc_workspace_bind(gsc_workspace *w,gds_state *st,const gd_index *idx,const gds_handle *hs,uint32_t n,const uint32_t *arcs,uint32_t m,gsc_limits lim,gsc_scheduler **out);
+/* Private: prepared frontier, no executed rounds.
+ * Serialized owner must clear on every failed path. */
+gsc_rc gsc_workspace_rebind_prepared(
+    gsc_workspace *w,gds_state *st);
+
 gsc_rc gsc_workspace_clear(gsc_workspace *w);
 #endif
