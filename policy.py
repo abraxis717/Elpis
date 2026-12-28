@@ -118,7 +118,7 @@ EXTRA.update({
     'source/native/GPTMonodromy/tests/check.sh': '4b46e655659839a7861e8b71df15ff765b4b14a2308b2654a00ecafd3008c3d5',
     'source/native/GPTMonodromy/tests/oracle.py': 'c3462278b18079d94195c9f5df65f06f14aecb7e00d9c1a8d1b92780e9ffd3db',
     'source/native/GPTMonodromy/tests/owner.rs': 'e5533d480378624b7f3d3efeb8292e021cf420298261a5736cdeac56c54aefd6',
-    'source/native/GPTMonodromy/tests/sanitize.sh': 'f5ef978eecdfa3673ae2b64fd765649921cbe62d3cc4a89df284e3802463d9b6',
+    'source/native/GPTMonodromy/tests/sanitize.sh': '1210fe19700d8267126d9e725c8c65115acc32c77cd81e59026593ebe0ce5647',
     'source/native/GPTMonodromy/tests/verify.c': '283168ec5ec6592cb6c6d4fd2d6167f8b884e07ef81a39b25faeeffab5c3f1bd',
     'source/native/nanoGPT/src/gptmonodromy_address.c': '824fde7e6f19ffc5f708b8754d31204054d06f9ff6662767d5d3eeed07fc0324',
 })

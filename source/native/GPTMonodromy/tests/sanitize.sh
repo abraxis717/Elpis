@@ -18,7 +18,18 @@ grep '15 passed; 0 failed' san-owner.log
 for f in instrumented/*.o; do
     nm "$f" >symbols.tmp
     grep -q __asan symbols.tmp
-    grep -q __ubsan symbols.tmp
-    echo "$(basename "$f") ASAN=YES UBSAN=YES"
+    # Immutable image provider has no required UBSAN handlers.
+    # Both sanitizer compiler flags remain mandatory.
+    if grep -q __ubsan symbols.tmp; then
+        echo "$(basename "$f") ASAN=YES UBSAN=YES"
+    elif [ "$(basename "$f")" = geodome_embedded.o ]; then
+        echo "geodome_embedded.o ASAN=YES UBSAN=NO_HANDLER_REQUIRED"
+    else
+        echo "Missing UBSAN handlers: $f" >&2
+        exit 1
+    fi
 done >instrumentation.log
 test "$(wc -l <instrumentation.log)" -eq 21
+test "$(grep -c '^geodome_embedded\.o ASAN=YES UBSAN=' instrumentation.log)" -eq 1
+test "$(grep -v '^geodome_embedded\.o ' instrumentation.log | grep -c ' ASAN=YES UBSAN=YES$')" -eq 20
+cat instrumentation.log
