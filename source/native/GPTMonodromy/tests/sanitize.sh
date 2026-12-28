@@ -1,13 +1,13 @@
 # Linux only. Link the native sanitizer runtimes into the Rust test binary.
 cat > cc-san <<'SH'
 #!/bin/sh
-exec "$M0_CC" -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fstack-usage "$@"
+exec "$M0_CC" -I"$M0_INCLUDE" -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fstack-usage "$@"
 SH
 chmod +x cc-san
 export M0_CC="$CC"
 CC="$out/cc-san" bash "$r/build_production.sh" "$out/source" "$out/instrumented" >san-build.log
-"$out/cc-san" "${flags[@]}" -c "$n/geodome/src/m0.c" -o instrumented/m0.o
-"$out/cc-san" "${flags[@]}" -c "$n/nanoGPT/src/address.c" -o instrumented/address.o
+"$out/cc-san" "${flags[@]}" -c "$n/GPTMonodromy/src/m0.c" -o instrumented/m0.o
+"$out/cc-san" "${flags[@]}" -c "$n/nanoGPT/src/gptmonodromy_address.c" -o instrumented/address.o
 ar rcs instrumented/libcr5_production.a instrumented/{m0,address}.o
 export RUSTFLAGS="-L native=$out/instrumented -C link-arg=-lasan -C link-arg=-lubsan -C link-arg=-no-pie"
 cargo test --offline --manifest-path "$r/Cargo.toml" --lib --release --no-run --message-format=json >artifacts.jsonl
