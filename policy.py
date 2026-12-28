@@ -118,9 +118,32 @@ EXTRA.update({
     'source/native/GPTMonodromy/tests/check.sh': '4b46e655659839a7861e8b71df15ff765b4b14a2308b2654a00ecafd3008c3d5',
     'source/native/GPTMonodromy/tests/oracle.py': 'c3462278b18079d94195c9f5df65f06f14aecb7e00d9c1a8d1b92780e9ffd3db',
     'source/native/GPTMonodromy/tests/owner.rs': 'e5533d480378624b7f3d3efeb8292e021cf420298261a5736cdeac56c54aefd6',
-    'source/native/GPTMonodromy/tests/sanitize.sh': 'b7ab6e60a5cc2168474cd9a0760aa17fe2fe28563703ae917c687182d8196ae0',
+    'source/native/GPTMonodromy/tests/sanitize.sh': '1210fe19700d8267126d9e725c8c65115acc32c77cd81e59026593ebe0ce5647',
     'source/native/GPTMonodromy/tests/verify.c': '283168ec5ec6592cb6c6d4fd2d6167f8b884e07ef81a39b25faeeffab5c3f1bd',
     'source/native/nanoGPT/src/gptmonodromy_address.c': '824fde7e6f19ffc5f708b8754d31204054d06f9ff6662767d5d3eeed07fc0324',
+})
+
+EXTRA.update({
+    'source/native/geodome/context/include/elpis/geodome_context.h': 'e30108edf40d03af51cb5536b013cd4f7665217670a6c5424db00d12ab83fc87',
+    'source/native/geodome/context/include/elpis/geodome_context_geometry.h': '80aa03b1b3c0ab23a9e44ea3517ee2684a3ed8bf3d9ba4eed0fc643b8c3cd3a5',
+    'source/native/geodome/context/src/geodome_context.c': '304f1c5a7cdb40c5e64c9017dae82a957908b7000a1682bd2b0df4316b1b9270',
+    'source/native/geodome/context/src/geodome_context_geometry.c': 'ce55ada698c8ecb467ae7398c5e1ed3fb9684a56ec5ed70e35e923f54f667d7f',
+    'source/native/geodome/context/tests/batch.c': 'a05f7c9f05c774684f99154e8c3617d2341bda476dfa59f4d35fa128387a115c',
+    'source/native/geodome/context/tests/faults.c': '747747e273c5ecf7a2b8598128595dd65ebb87ec2b20f3b848d4ce2c7c565e75',
+    'source/native/geodome/context/tests/generation.c': '74406de40469f68b168d4273b89a8a46227d04a38f536f48b0869ca39b62135a',
+    'source/native/geodome/context/tests/geometry.c': 'c71638c4e3071c74f4313c4a4d6ec0c8744db24369e2b75e826156e0d55c49b6',
+    'source/native/geodome/context/tests/qualify.c': '296baab03bbc1cd80788ee4d4f708d576ef4bab38e27b889cf6c37039bbec9b4',
+    'source/native/geodome/docs/G0_ADDRESSABILITY.md': '7e3f8dffcdc295cd7dd39e43c1beb13068aba04dc6b66fc336923751e7f5d9da',
+    'source/native/geodome/sparse/tests/adjacency.c': 'd77941780f3cd351f5ece88be42e906783fc7210ae154ff80b79ea791ed4c96d',
+    'source/native/geodome/sparse/tests/edge_rank.c': '7966c05901ef51c1ade9e41f7778c640a0389102a06abcf5d6ab7b123393cd98',
+    'source/native/geodome/sparse/tests/embedded.c': 'dbf29ca39694d032fe19394fa10e637274880937e6e4b3f7cbeaa60c04b6c31e',
+    'source/native/geodome/sparse/tests/image_generate.c': '48e7a8a5ae63f819cb61b99601b0c8de7abc63c5c42ba88baf30fb233882cdcc',
+    'source/native/geodome/sparse/tests/image_standalone.c': 'be113ef1e1e6dbb35edb6d87ac62643caffed24892fc31f8132684497317f8e8',
+    'source/native/geodome/sparse/tests/ownership.c': '06e7a7d05cdfe7ef69f22381b02ef2c32056f794983079ef2130c689fc383067',
+    'source/native/geodome/sparse/tests/packed.c': 'a0bb95728cea4e1d565d548d81e8dd64f627807d3392be3628cc9a78b07dd65c',
+    'source/native/geodome/sparse/tests/procedural.c': '76b5e9133dc80ec5b63d981330e154ea8a85938108536c09753e676e7c5f48ee',
+    'source/native/geodome/sparse/tests/unified.c': '3596b184b3a97dc04240505db1591f4b52f220c6e6aa8bbebd059579194f54bf',
+    'source/native/geodome/sparse/tools/generate_embedded.py': 'cc5cafadc1fe6afb7a099b0e5a747d2c30552ed56915b76908e9a78228ccfa14',
 })
 
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -142,16 +165,30 @@ def component(p):
  for pre,name in [('native/geodome/','geodome'),('native/cgc/','cgc'),('native/ECS_G/','shared_cubic_math'),('native/ECS_C/session/','session'),('native/ECS_C/enrollment/','enrollment'),('native/substrate/','shared_hash'),('native/runtime/model_protocol/','model_host'),('native/runtime/','runtime_core')]:
   if p.startswith(pre):return name
  raise AssertionError(p)
+G0_ADDRESSABILITY={
+ 'logical_byte_capacity':10000000,
+ 'topology_backend':'SPARSE_EMBEDDED_V1',
+ 'topology_payload_bytes_darwin_x86_64':720360,
+ 'provisional_page_bytes':1024,
+ 'full_directory_metadata_bytes_darwin_x86_64':240288,
+ 'combined_metadata_bytes_darwin_x86_64':960648,
+ 'context_directory_owner_integration':False,
+ 'payload_lease_qualification':False,
+ 'harp_integration':False,
+ 'qualification':'DARWIN_COMPONENT_AND_HISTORICAL_REPLAY',
+ 'hosted_ci':'REQUIRED'
+}
+
 def model(rows,history_sha,amendment_sha,build_sha):
  groups={}
  for p in sorted(rows):groups.setdefault(component(p),[]).append(p)
- return {'schema':'elpis.successor.system.v1','identity':{'name':'Elpis native cognitive substrate','profile':'SUCCESSOR_PUBLIC_SOURCE_CANDIDATE','publication':'SOURCE_EXPORT_AUTHORIZED','legacy_abi_v8':'SEALED_CR6_COMPATIBILITY_ONLY','model_wire_abi':1,'operator_wire_abi':1},'authority':{'legacy_commit':BASE,'parent_result_sha256':PARENT_RESULT,'source_manifest_sha256':PARENT_MANIFEST,'historical_mission_sha256':history_sha,'amendment_sha256':amendment_sha,'build_declaration_sha256':build_sha},'mission':{'division':ROLES,'neural_dataflow':'independent frozen model inference; optional asynchronous proposals and reads','native_dataflow':'guarded pipe capabilities -> serialized dispatcher -> metered native transaction -> ECS_C evidence and Geodome/CGC state','amendment_3':'PRESERVED','amendment_4':'OPERATIVE_SUCCESSOR_DEV_PROFILE','legacy_profile':'PRESERVED_SEALED_CR6'},'invariants':INVARIANTS,'limits':LIMITS,'claims':CLAIMS,'build':{'source_files':60,'native_translation_units':16,'native_dependency_files':40,'rust_compile_inputs':15,'native_archives':ARCHIVES,'legacy_root_graph':False,'elpis_dso_dependencies':0,'build_entry':'build.sh','source_root':'source','components':groups},'interfaces':{'model':['INSPECT','LOOKUP','READ_ROW','PROPOSE_ADAPT'],'operator':['STATUS','REVIEW','APPROVE','REJECT'],'operator_enrollment_wire':False,'private_rust_api':'DEV_ONLY','production_genesis':'EMPTY','observed_model_disconnect':'CANCEL_PENDING_RETAIN_COMMITTED','observed_operator_disconnect':'CANCEL_PENDING_READ_ONLY_SURVIVAL'},'publication':{'allowlist':sorted(META|set(EXTRA)|{'source/'+p for p in rows}),'unlicensed_crates':[],'public_baseline':'ba7cf4aaca6c52cc1d8f29cc5d4cdbe106f38a63','owner_authorization':True,'first_party_license_authorization':'APACHE_2_0_WITHIN_OWNER_RIGHTS','publication_authorization':True,'provenance_clearance':'OWNER_APPROVED_WITHIN_RIGHTS','source_deletion_authorized':False}}
+ return {'schema':'elpis.successor.system.v1','identity':{'name':'Elpis native cognitive substrate','profile':'SUCCESSOR_PUBLIC_SOURCE_CANDIDATE','publication':'SOURCE_EXPORT_AUTHORIZED','legacy_abi_v8':'SEALED_CR6_COMPATIBILITY_ONLY','model_wire_abi':1,'operator_wire_abi':1},'authority':{'legacy_commit':BASE,'parent_result_sha256':PARENT_RESULT,'source_manifest_sha256':PARENT_MANIFEST,'historical_mission_sha256':history_sha,'amendment_sha256':amendment_sha,'build_declaration_sha256':build_sha},'mission':{'division':ROLES,'neural_dataflow':'independent frozen model inference; optional asynchronous proposals and reads','native_dataflow':'guarded pipe capabilities -> serialized dispatcher -> metered native transaction -> ECS_C evidence and Geodome/CGC state','amendment_3':'PRESERVED','amendment_4':'OPERATIVE_SUCCESSOR_DEV_PROFILE','legacy_profile':'PRESERVED_SEALED_CR6'},'invariants':INVARIANTS,'geodome_addressability':G0_ADDRESSABILITY,'limits':LIMITS,'claims':CLAIMS,'build':{'source_files':71,'native_translation_units':19,'native_dependency_files':51,'rust_compile_inputs':15,'native_archives':ARCHIVES,'native_archive_hash_scope':'HISTORICAL_REFERENCE','legacy_root_graph':False,'elpis_dso_dependencies':0,'build_entry':'build.sh','source_root':'source','components':groups},'interfaces':{'model':['INSPECT','LOOKUP','READ_ROW','PROPOSE_ADAPT'],'operator':['STATUS','REVIEW','APPROVE','REJECT'],'operator_enrollment_wire':False,'private_rust_api':'DEV_ONLY','production_genesis':'EMPTY','observed_model_disconnect':'CANCEL_PENDING_RETAIN_COMMITTED','observed_operator_disconnect':'CANCEL_PENDING_READ_ONLY_SURVIVAL'},'publication':{'allowlist':sorted(META|set(EXTRA)|{'source/'+p for p in rows}),'unlicensed_crates':[],'public_baseline':'ba7cf4aaca6c52cc1d8f29cc5d4cdbe106f38a63','owner_authorization':True,'first_party_license_authorization':'APACHE_2_0_WITHIN_OWNER_RIGHTS','publication_authorization':True,'provenance_clearance':'OWNER_APPROVED_WITHIN_RIGHTS','source_deletion_authorized':False}}
 # Qualified successor source manifest. Historical parent identity remains immutable.
-SUCCESSOR_MANIFEST='c12a716102ea03481e796bc6c8e547b9115ce53701a81ebfa0666b5bd96eb574'
+SUCCESSOR_MANIFEST='413a5e5efd5573cd89270b03fe8b05c5187fc80634696431dda8d97ded594ab3'
 
 def validate(root,expected_manifest=SUCCESSOR_MANIFEST,expected_history=HISTORY_SHA):
  assert root.is_dir() and not root.is_symlink(); b=(root/'source.sha256').read_bytes();assert sha(b)==expected_manifest
- rows=manifest(b);assert len(rows)==60 and not REMOVED&set(rows)
+ rows=manifest(b);assert len(rows)==71 and not REMOVED&set(rows)
  assert files(root)==META|set(EXTRA)|{'source/'+p for p in rows},'package positive allowlist'
  for p,h in rows.items():assert digest(root/'source'/p)==h,p
  for p,h in EXTRA.items():assert digest(root/p)==h,p

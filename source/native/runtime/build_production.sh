@@ -5,9 +5,10 @@ SRC=$1; OUT=$2; N=$SRC/native; R=$N/runtime; G=$N/geodome; C=$N/cgc; E=$N/ECS_C/
 mkdir -p "$OUT"
 incs=("$N/nanoGPT/include/elpis" "$N/H_ECS/include/elpis" "$G/scheduler/include" "$G/include" "$G/state/include" "$H/include" "$C/include" "$E/include" "$S/include" "$K/include" "$B/include" "$D/include" "$G/state/src" "$G/scheduler/src" "$C/src" "$E/src" "$D/src" "$R")
 flags=(-std=c11 -O2 -Wall -Wextra -Wpedantic -Werror -fPIC -fvisibility=hidden -ffp-contract=off -fno-fast-math -fno-builtin-malloc -fno-builtin-calloc)
+flags+=("-I$G/sparse/include" -DGDP_STANDALONE)
 for i in "${incs[@]}"; do flags+=("-I$i");done
 for f in check_evidence create destroy entity_at entity_find next_entity_id read_coordinate transition; do flags+=("-Delpis_ecs_c_session_${f}=cr5_session_${f}");done
-units=("$N/nanoGPT/src/nanogpt.c" "$N/nanoGPT/src/nanogpt_native.c" "$N/H_ECS/src/hecs_typed_admission.c" "$G/src/geodome_geometry.c" "$G/src/geodome_index.c" "$G/src/geodome_address.c" "$C/src/cgc_r97w.c" "$K/src/ecsg_math.c" "$H/src/sha256.c" "$B/src/cognitive_binding.c" "$D/src/evidence_image.c" "$D/src/state_image.c" "$D/src/pool_image.c" "$R/cr5_borrowed_coordinator.c" "$R/reusable_scheduler.c" "$R/production_capabilities.c")
+units=("$N/nanoGPT/src/nanogpt.c" "$N/nanoGPT/src/nanogpt_native.c" "$N/H_ECS/src/hecs_typed_admission.c" "$G/sparse/src/geodome_packed.c" "$G/sparse/src/geodome_procedural.c" "$G/sparse/src/geodome_edge_rank.c" "$G/sparse/src/geodome_sparse.c" "$G/sparse/src/geodome_embedded.c" "$G/src/geodome_address.c" "$C/src/cgc_r97w.c" "$K/src/ecsg_math.c" "$H/src/sha256.c" "$B/src/cognitive_binding.c" "$D/src/evidence_image.c" "$D/src/state_image.c" "$D/src/pool_image.c" "$R/cr5_borrowed_coordinator.c" "$R/reusable_scheduler.c" "$R/production_capabilities.c")
 objects=(); for u in "${units[@]}"; do o="$OUT/$(basename "${u%.c}").o"; "${CC:-gcc}" "${flags[@]}" -c "$u" -o "$o"; objects+=("$o");done
 rm -f "$OUT/libcr5_production.a"; ar rcs "$OUT/libcr5_production.a" "${objects[@]}"
 python3 -I -B - "$OUT/libcr5_production.a" <<'PY'
@@ -57,14 +58,17 @@ def object_members(members):
 def validate_members(members):
     objects=object_members(members)
 
-    assert len(objects)==16, objects
-    assert len(set(objects))==16, 'duplicate archive member'
+    assert len(objects)==19, objects
+    assert len(set(objects))==19, 'duplicate archive member'
     expected_objects={
         'nanogpt.o',
         'nanogpt_native.o',
         'hecs_typed_admission.o',
-        'geodome_geometry.o',
-        'geodome_index.o',
+        'geodome_packed.o',
+        'geodome_procedural.o',
+        'geodome_edge_rank.o',
+        'geodome_sparse.o',
+        'geodome_embedded.o',
         'geodome_address.o',
         'cgc_r97w.o',
         'ecsg_math.o',
@@ -93,5 +97,5 @@ assert not any('probe' in n or n.startswith('cr5_retained_') for n in owners)
 members=subprocess.check_output(['ar','t',p],text=True).splitlines()
 objects=validate_members(members)
 print('PROD_ARCHIVE_METADATA_ENTRIES='+str(len(members)-len(objects)))
-print('PROD_NATIVE_TRANSLATION_UNITS=16\nPROD_CAPABILITY_SYMBOL_OWNERSHIP=PASS\nPROD_TEST_PROBE_SYMBOLS=0\nPROD_STRICT_ARCHIVE=PASS')
+print('PROD_NATIVE_TRANSLATION_UNITS=19\nPROD_CAPABILITY_SYMBOL_OWNERSHIP=PASS\nPROD_TEST_PROBE_SYMBOLS=0\nPROD_STRICT_ARCHIVE=PASS')
 PY
