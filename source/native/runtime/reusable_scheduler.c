@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Single owning translation unit. Never link the sealed scheduler separately. */
+#include "shadow.h"
+#define ELPIS_GSC_PRIVATE_OVERLAY 1
 #include "geodome_scheduler.c"
+#undef ELPIS_GSC_PRIVATE_OVERLAY
 #include "reusable_scheduler.h"
 struct gsc_workspace {gsc_scheduler s;uint32_t capacity,width,bound;};
 /* In-place heapsort: canonical ordering, O(n log n), no libc allocation. */
@@ -41,7 +44,7 @@ gsc_rc gsc_workspace_reserve(uint32_t capacity,uint32_t width,gsc_workspace **ou
 gsc_rc gsc_workspace_clear(gsc_workspace *w){
     if(!w)return GSC_RANGE;
     if(w->s.busy)return GSC_SESSION;
-    gsc_scheduler *s=&w->s;w->bound=0;s->state=NULL;s->epoch=0;s->n=s->m=s->w=s->precision=0;
+    gsc_scheduler *s=&w->s;w->bound=0;s->overlay=NULL;s->state=NULL;s->epoch=0;s->n=s->m=s->w=s->precision=0;
     s->lim=(gsc_limits){0};s->status=GSC_NEW;s->rounds=s->visits=s->nfront=0;
     return GSC_OK;
 }
@@ -52,7 +55,7 @@ gsc_rc gsc_workspace_bind(gsc_workspace *w,gds_state *st,const gd_index *idx,con
     gds_stats stats;if(gds_inspect(st,&stats)!=GDS_OK)return GSC_INVARIANT;
     if(n>stats.resident)return GSC_AUTHORITY;
     if(stats.width!=w->width)return GSC_RANGE;
-    gsc_scheduler *s=&w->s;s->state=st;s->epoch=stats.epoch;s->n=n;s->m=m;s->w=stats.width;s->precision=stats.precision;s->lim=lim;
+    gsc_scheduler *s=&w->s;s->overlay=NULL;s->state=st;s->epoch=stats.epoch;s->n=n;s->m=m;s->w=stats.width;s->precision=stats.precision;s->lim=lim;
     memset(s->adj,0,n*sizeof(*s->adj));memcpy(s->hs,hs,n*sizeof(*hs));sort_handles(s->hs,n);
     gsc_rc rc=GSC_OK;double tmp[GDS_MAX_WIDTH];
     for(uint32_t i=0;i<n;i++){
@@ -89,7 +92,7 @@ gsc_rc gsc_workspace_rebind_prepared(
 
     gsc_scheduler *s=&w->s;
 
-    if(!w->bound||s->busy||
+    if(!w->bound||s->busy||s->overlay||
        s->status!=GSC_RUNNING||
        s->rounds||s->visits)
         return GSC_SESSION;
@@ -202,4 +205,55 @@ int ct_scheduler_payload_plan(
 
     *out=total;
     return 1;
+}
+
+
+/*
+ * Bind a transaction-owned sparse numerical image
+ * to an already prepared scheduler.
+ *
+ * Topology and handles remain bound to the
+ * committed GDS state. The scheduler never owns,
+ * publishes or destroys the overlay.
+ */
+gsc_rc gsc_workspace_bind_overlay(
+    gsc_workspace *w,
+    ct_gds_compact *o)
+{
+    if(!w || !o)
+        return GSC_RANGE;
+
+    gsc_scheduler *s=&w->s;
+
+    if(!w->bound ||
+       s->busy ||
+       s->overlay ||
+       s->status!=GSC_RUNNING ||
+       s->rounds ||
+       s->visits)
+        return GSC_SESSION;
+
+    if(o->ready!=1u ||
+       o->live!=s->state ||
+       o->epoch!=s->epoch ||
+       !ct_gds_compact_publish_ready(o) ||
+       ct_gds_compact_dirty(o)!=0u)
+        return GSC_AUTHORITY;
+
+    double tmp[GDS_MAX_WIDTH];
+
+    for(uint32_t i=0;i<s->n;i++){
+        gsc_rc rc=state_rc(
+            ct_gds_compact_read(
+                o,&s->hs[i],tmp,s->w
+            )
+        );
+
+        if(rc)
+            return rc;
+    }
+
+    s->overlay=o;
+
+    return GSC_OK;
 }

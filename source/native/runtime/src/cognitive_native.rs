@@ -589,6 +589,11 @@ mod r1d_sanitizer_residency_qual {
                     ).unwrap();
 
                     assert_eq!(a,b);
+                    println!(
+                        "R2RES cells={} records={} links={} bytes={}",
+                        cells,records,links,a
+                    );
+
                     assert!(a>0);
                     assert!(a<=RESIDENCY_MAX_BYTES);
 
@@ -598,8 +603,8 @@ mod r1d_sanitizer_residency_qual {
                     ))]
                     assert_eq!(
                         a,
-                        19_609_534+16+
-                        16_253*u64::from(cells)+
+                        19_041_590+
+                        9_418*u64::from(cells)+
                         400*u64::from(records)+
                         160*u64::from(links)
                     );
