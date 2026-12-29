@@ -62,3 +62,10 @@ int m0_resolve(const gd_index *g,const m0_request *q,m0_route *out){
     *out=next;
     return 0;
 }
+
+/* Internal helper for already validated physical arcs. */
+unsigned m0_known_arc_label(
+    uint32_t arc,uint32_t u,uint32_t v)
+{
+    return label(M0_M,arc,u,v);
+}

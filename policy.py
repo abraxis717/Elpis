@@ -43,8 +43,8 @@ EXTRA={
     'docs/provenance/CR6/native/runtime/cognitive_transaction/COUPLED_PROVENANCE.md': '805cce8f0184dff3946b66ce563b1db02145f991e77b80f692c2236dce3a7564',
     'docs/provenance/CR6/native/runtime/cognitive_transaction/PROVENANCE.md': 'ac75725a5a91ac8f2c57750cce401ea344357d1bbb486b94c798c2cc8c1e87b1',
     'docs/provenance/CR6/native/runtime/cognitive_transaction/TRANSPORT_PROVENANCE.md': '0a15aad153e248d7c4113b14e702bd4924cf9ed2410071f335d6bd446da2f093',
-    'source/native/H_ECS/include/elpis/hecs_typed_admission.h': '377b2a466b50174d381cb73267ac91f36e41b443621a4b7a55b0225e46742a8d',
-    'source/native/H_ECS/src/hecs_typed_admission.c': '397a76ec8fbb2fe7b6ee051af1164bc0a50fc164a63bd901f45b53bb13f69d13',
+    'source/native/H_ECS/include/elpis/hecs_typed_admission.h': '0ca770099621e23ecbe57aa90de0fd93b4df4e16121d938754b213ec0534f85e',
+    'source/native/H_ECS/src/hecs_typed_admission.c': '3855cb1fa7f7c71dbb8ba49fe264b8b36e4f4c012fc1f6b0713164ea51d11568',
     'source/native/H_ECS/tests/typed_admission_qual.c': '81d5ff22c7705143debfa0c18951440790f28bf0408c1cf9e2e7a3500b0fe463',
     'source/native/nanoGPT/include/elpis/nanogpt_native.h': '507ec764adaf7433d4774f221de7b3766fb1afb45796b45750c38bab812a1738',
     'source/native/nanoGPT/src/nanogpt.c': '21e070870244bb15a53668241a2b2b5c1f115c1dfa9dc4128d4b717a290c68a7',
@@ -101,32 +101,26 @@ EXTRA.update({
     'source/native/nanoGPT/tests/nanogpt_qual.c': '8b486b3962347905939a3d55e33252b6c643cdd7528e0a37cbfdb652abc3ebe4',
 })
 
-# GPTMONODROMY_M1: standalone experimental source; no change to sealed production build.
+# GPTMONODROMY_M2: production inputs are in source.sha256; supplementary qualification artifacts remain pinned.
 EXTRA.update({
     '.github/workflows/gptmonodromy.yml': '95cb122f4891bdabab5b1d1c44897c53e5bb49c68bde63ef4d48a2b838547ce3',
     'source/native/GPTMonodromy/README.md': '76db51310849a43944236c6b13fd86b0a21f1020c7b0455431d68ef84f82bc10',
     'source/native/GPTMonodromy/docs/M0_PROFILE.txt': '56817fabd34f5e352bc20533a0824fe910688664749486ce85f6daeda519c04c',
     'source/native/GPTMonodromy/docs/M0_RESULTS.md': '713e81718c0e6bef487334862b71e69fa59b4962b8aed410c738060712aa4809',
-    'source/native/GPTMonodromy/include/elpis/gptmonodromy.h': 'e98d51bba368a401f10110e89489c2ab4e7f2192c6a90088886b16e398d4bdde',
-    'source/native/GPTMonodromy/include/m0.h': 'ad7753c1d7606a542f5d90913f60188baae7ee525e9234cb5364b53b8f40fe35',
-    'source/native/GPTMonodromy/integration/bridge.h': '340b51df1858081d51d76b9297a0fc0ecf210c7ce65d0e78a1a4e1a36df8610e',
-    'source/native/GPTMonodromy/integration/owner.inc': 'b2d2e11187623b8ca8faffc905e54e579eca5c1cb03aaf67124ee42773665b28',
-    'source/native/GPTMonodromy/run.sh': '9d1f7b6b6a4f7a7724792740ad78be3491691db6d4131e0ec45c110eca28f40a',
-    'source/native/GPTMonodromy/src/m0.c': '7285757ed00235ade1b6fca09b056b97e76cb6972ad86a7c4d95cddf8a1f2e0c',
+    'source/native/GPTMonodromy/run.sh': '1d0f3defda709f0b75146e7aa72e2273ab6b79bef78231b205217d8a4e744c9a',
     'source/native/GPTMonodromy/tests/audit.c': '6690a4078aaf587021085ca9feea6acb5f81ee33ac335f1e2ce5fdc1035b4717',
     'source/native/GPTMonodromy/tests/bench.c': '410866ac41e2c62494769c8b2067e2269b37b70e48594094f374c65db43eb8da',
-    'source/native/GPTMonodromy/tests/check.sh': '4b46e655659839a7861e8b71df15ff765b4b14a2308b2654a00ecafd3008c3d5',
+    'source/native/GPTMonodromy/tests/check.sh': 'f360f86f188c29acc3a2e67dd44e5d418fdd16d70e2e33b4833a7f7272e84cf6',
     'source/native/GPTMonodromy/tests/oracle.py': 'c3462278b18079d94195c9f5df65f06f14aecb7e00d9c1a8d1b92780e9ffd3db',
     'source/native/GPTMonodromy/tests/owner.rs': 'e5533d480378624b7f3d3efeb8292e021cf420298261a5736cdeac56c54aefd6',
-    'source/native/GPTMonodromy/tests/sanitize.sh': '1210fe19700d8267126d9e725c8c65115acc32c77cd81e59026593ebe0ce5647',
+    'source/native/GPTMonodromy/tests/sanitize.sh': '95b72954456941ce16e5ca92f61fd4c7c2698fb1c07f6a8d89ca06c90ed6d9eb',
     'source/native/GPTMonodromy/tests/verify.c': '283168ec5ec6592cb6c6d4fd2d6167f8b884e07ef81a39b25faeeffab5c3f1bd',
-    'source/native/nanoGPT/src/gptmonodromy_address.c': '824fde7e6f19ffc5f708b8754d31204054d06f9ff6662767d5d3eeed07fc0324',
 })
 
 EXTRA.update({
-    'source/native/geodome/context/include/elpis/geodome_context.h': 'e30108edf40d03af51cb5536b013cd4f7665217670a6c5424db00d12ab83fc87',
+    'source/native/geodome/context/include/elpis/geodome_context.h': '2369292859870e8835ead21819ba186d5d05ef329edfd111b5b1fc6cf33bbf4e',
     'source/native/geodome/context/include/elpis/geodome_context_geometry.h': '80aa03b1b3c0ab23a9e44ea3517ee2684a3ed8bf3d9ba4eed0fc643b8c3cd3a5',
-    'source/native/geodome/context/src/geodome_context.c': '304f1c5a7cdb40c5e64c9017dae82a957908b7000a1682bd2b0df4316b1b9270',
+    'source/native/geodome/context/src/geodome_context.c': 'ae2d50e90dce6d53a284b4977b30b4000de5fa44ed465c17d5e72c7d1a326cac',
     'source/native/geodome/context/src/geodome_context_geometry.c': 'ce55ada698c8ecb467ae7398c5e1ed3fb9684a56ec5ed70e35e923f54f667d7f',
     'source/native/geodome/context/tests/batch.c': 'a05f7c9f05c774684f99154e8c3617d2341bda476dfa59f4d35fa128387a115c',
     'source/native/geodome/context/tests/faults.c': '747747e273c5ecf7a2b8598128595dd65ebb87ec2b20f3b848d4ce2c7c565e75',
@@ -146,6 +140,14 @@ EXTRA.update({
     'source/native/geodome/sparse/tools/generate_embedded.py': 'cc5cafadc1fe6afb7a099b0e5a747d2c30552ed56915b76908e9a78228ccfa14',
 })
 
+
+# GPTMonodromy foundational publication authority.
+EXTRA.pop('source/native/geodome/context/include/elpis/geodome_context.h',None)
+EXTRA.pop('source/native/geodome/context/include/elpis/geodome_context_geometry.h',None)
+EXTRA.pop('source/native/geodome/context/src/geodome_context.c',None)
+EXTRA.pop('source/native/geodome/context/src/geodome_context_geometry.c',None)
+EXTRA['docs/GPTMONODROMY_FOUNDATION.md']='307490edcbdefbcb1cf9908b01d7af6e6410c69dbe1cc6fa72e398597a4d7bb9'
+
 def sha(b):return hashlib.sha256(b).hexdigest()
 def digest(p):return sha(p.read_bytes())
 def manifest(b):
@@ -162,7 +164,9 @@ def files(root):
   if p.is_file():out.add(p.relative_to(root).as_posix())
  return out
 def component(p):
- for pre,name in [('native/geodome/','geodome'),('native/cgc/','cgc'),('native/ECS_G/','shared_cubic_math'),('native/ECS_C/session/','session'),('native/ECS_C/enrollment/','enrollment'),('native/substrate/','shared_hash'),('native/runtime/model_protocol/','model_host'),('native/runtime/','runtime_core')]:
+ if p.startswith('native/GPTMonodromy/'):return 'gptmonodromy'
+ if p.startswith('native/nanoGPT/'):return 'nanogpt'
+ for pre,name in [('native/GPTMonodromy/','gptmonodromy'),('native/nanoGPT/','nanogpt'),('native/H_ECS/','hecs'),('native/geodome/','geodome'),('native/cgc/','cgc'),('native/ECS_G/','shared_cubic_math'),('native/ECS_C/session/','session'),('native/ECS_C/enrollment/','enrollment'),('native/substrate/','shared_hash'),('native/runtime/model_protocol/','model_host'),('native/runtime/','runtime_core')]:
   if p.startswith(pre):return name
  raise AssertionError(p)
 G0_ADDRESSABILITY={
@@ -172,7 +176,7 @@ G0_ADDRESSABILITY={
  'provisional_page_bytes':1024,
  'full_directory_metadata_bytes_darwin_x86_64':240288,
  'combined_metadata_bytes_darwin_x86_64':960648,
- 'context_directory_owner_integration':False,
+ 'context_directory_owner_integration':True,
  'payload_lease_qualification':False,
  'harp_integration':False,
  'qualification':'DARWIN_COMPONENT_AND_HISTORICAL_REPLAY',
@@ -182,13 +186,13 @@ G0_ADDRESSABILITY={
 def model(rows,history_sha,amendment_sha,build_sha):
  groups={}
  for p in sorted(rows):groups.setdefault(component(p),[]).append(p)
- return {'schema':'elpis.successor.system.v1','identity':{'name':'Elpis native cognitive substrate','profile':'SUCCESSOR_PUBLIC_SOURCE_CANDIDATE','publication':'SOURCE_EXPORT_AUTHORIZED','legacy_abi_v8':'SEALED_CR6_COMPATIBILITY_ONLY','model_wire_abi':1,'operator_wire_abi':1},'authority':{'legacy_commit':BASE,'parent_result_sha256':PARENT_RESULT,'source_manifest_sha256':PARENT_MANIFEST,'historical_mission_sha256':history_sha,'amendment_sha256':amendment_sha,'build_declaration_sha256':build_sha},'mission':{'division':ROLES,'neural_dataflow':'independent frozen model inference; optional asynchronous proposals and reads','native_dataflow':'guarded pipe capabilities -> serialized dispatcher -> metered native transaction -> ECS_C evidence and Geodome/CGC state','amendment_3':'PRESERVED','amendment_4':'OPERATIVE_SUCCESSOR_DEV_PROFILE','legacy_profile':'PRESERVED_SEALED_CR6'},'invariants':INVARIANTS,'geodome_addressability':G0_ADDRESSABILITY,'limits':LIMITS,'claims':CLAIMS,'build':{'source_files':71,'native_translation_units':19,'native_dependency_files':51,'rust_compile_inputs':15,'native_archives':ARCHIVES,'native_archive_hash_scope':'HISTORICAL_REFERENCE','legacy_root_graph':False,'elpis_dso_dependencies':0,'build_entry':'build.sh','source_root':'source','components':groups},'interfaces':{'model':['INSPECT','LOOKUP','READ_ROW','PROPOSE_ADAPT'],'operator':['STATUS','REVIEW','APPROVE','REJECT'],'operator_enrollment_wire':False,'private_rust_api':'DEV_ONLY','production_genesis':'EMPTY','observed_model_disconnect':'CANCEL_PENDING_RETAIN_COMMITTED','observed_operator_disconnect':'CANCEL_PENDING_READ_ONLY_SURVIVAL'},'publication':{'allowlist':sorted(META|set(EXTRA)|{'source/'+p for p in rows}),'unlicensed_crates':[],'public_baseline':'ba7cf4aaca6c52cc1d8f29cc5d4cdbe106f38a63','owner_authorization':True,'first_party_license_authorization':'APACHE_2_0_WITHIN_OWNER_RIGHTS','publication_authorization':True,'provenance_clearance':'OWNER_APPROVED_WITHIN_RIGHTS','source_deletion_authorized':False}}
+ return {'schema':'elpis.successor.system.v1','identity':{'name':'Elpis native cognitive substrate','profile':'SUCCESSOR_PUBLIC_SOURCE_CANDIDATE','publication':'SOURCE_EXPORT_AUTHORIZED','legacy_abi_v8':'SEALED_CR6_COMPATIBILITY_ONLY','model_wire_abi':1,'operator_wire_abi':1},'authority':{'legacy_commit':BASE,'parent_result_sha256':PARENT_RESULT,'source_manifest_sha256':PARENT_MANIFEST,'historical_mission_sha256':history_sha,'amendment_sha256':amendment_sha,'build_declaration_sha256':build_sha},'mission':{'division':ROLES,'neural_dataflow':'independent frozen model inference; optional asynchronous proposals and reads','native_dataflow':'guarded pipe capabilities -> serialized dispatcher -> metered native transaction -> ECS_C evidence and Geodome/CGC state','amendment_3':'PRESERVED','amendment_4':'OPERATIVE_SUCCESSOR_DEV_PROFILE','legacy_profile':'PRESERVED_SEALED_CR6'},'invariants':INVARIANTS,'geodome_addressability':G0_ADDRESSABILITY,'gptmonodromy':{'native_owner_observation':'SUPPORTED_DARWIN_RELEASE','production_archive_objects':21,'mathematical_kernel':'CONSERVED_M1','training_required_for_observation':False,'operational_word_selection':False, 'typed_word_observation':True, 'typed_adjacent_destination':True, 'resident_neighborhood_discovery':True, 'bounded_prefix_paging':True, 'geometric_coverage_arms':13, 'curvature_anchor_count':12, 'darwin_release_owner_tests':17, 'antipodal_pairing_qualified':True, 'geodesic_attention_qualified':False, 'intrinsic_anchor_routing_qualified': True, 'intrinsic_anchor_owner_targeted_qualified': True, 'intrinsic_anchor_axes': 6, 'intrinsic_anchor_vertices': 12, 'intrinsic_descriptor_bytes': 6, 'intrinsic_descriptor_unique_vertices': 144002, 'intrinsic_anchor_shortest_step_cases': 1728012, 'intrinsic_anchor_persistent_distance_bytes': 0, 'intrinsic_anchor_full_owner_regression': False,'effectful_operation_admission':False,'full_linux_owner_qualification':'PENDING','public_wire_extension':False},'limits':LIMITS,'claims':CLAIMS,'build':{'source_files':91,'native_translation_units':23,'native_dependency_files':69,'rust_compile_inputs':15,'native_archives':ARCHIVES,'native_archive_hash_scope':'HISTORICAL_REFERENCE','legacy_root_graph':False,'elpis_dso_dependencies':0,'build_entry':'build.sh','source_root':'source','components':groups},'interfaces':{'model':['INSPECT','LOOKUP','READ_ROW','PROPOSE_ADAPT'],'operator':['STATUS','REVIEW','APPROVE','REJECT'],'operator_enrollment_wire':False,'private_rust_api':'DEV_ONLY','production_genesis':'EMPTY','observed_model_disconnect':'CANCEL_PENDING_RETAIN_COMMITTED','observed_operator_disconnect':'CANCEL_PENDING_READ_ONLY_SURVIVAL'},'publication':{'allowlist':sorted(META|set(EXTRA)|{'source/'+p for p in rows}),'unlicensed_crates':[],'public_baseline':'ba7cf4aaca6c52cc1d8f29cc5d4cdbe106f38a63','owner_authorization':True,'first_party_license_authorization':'APACHE_2_0_WITHIN_OWNER_RIGHTS','publication_authorization':True,'provenance_clearance':'OWNER_APPROVED_WITHIN_RIGHTS','source_deletion_authorized':False}}
 # Qualified successor source manifest. Historical parent identity remains immutable.
-SUCCESSOR_MANIFEST='413a5e5efd5573cd89270b03fe8b05c5187fc80634696431dda8d97ded594ab3'
+SUCCESSOR_MANIFEST='d45a683a4913fa5ba0952c11fdb1d77e0b65bf437a40cc4e390d9dc44ab4c5de'
 
 def validate(root,expected_manifest=SUCCESSOR_MANIFEST,expected_history=HISTORY_SHA):
  assert root.is_dir() and not root.is_symlink(); b=(root/'source.sha256').read_bytes();assert sha(b)==expected_manifest
- rows=manifest(b);assert len(rows)==71 and not REMOVED&set(rows)
+ rows=manifest(b);assert len(rows)==91 and not REMOVED&set(rows)
  assert files(root)==META|set(EXTRA)|{'source/'+p for p in rows},'package positive allowlist'
  for p,h in rows.items():assert digest(root/'source'/p)==h,p
  for p,h in EXTRA.items():assert digest(root/p)==h,p
@@ -205,5 +209,11 @@ def validate(root,expected_manifest=SUCCESSOR_MANIFEST,expected_history=HISTORY_
 
 def readme(d):
  return '# Elpis native cognitive substrate — public source candidate\n\n'+ '\n'.join('- '+r for r in d['mission']['division'])+'\n\nSee `docs/ELPIS_MISSION.md` (historical text plus Amendment 4) and `ELPIS_SYSTEM.json` (live successor authority). The sealed CR6 compatibility profile retains its own contracts.\n\nThe native C/Rust runtime is a separate bounded, volatile system. No neural model is required to build it. See [offline build and CI](docs/BUILD.md) for a clean source export and a portable Linux build under a 4 GiB/no-swap scope. This is a development build, not a launcher or deployment contract. The production host needs trusted supervisor pipe capabilities; genesis is empty. No production enrollment wire exists.\n\n## Qualification scope\n\n'+ '\n'.join('- '+k+': '+v for k,v in sorted(d['claims'].items()))+'\n\nFirst-party Apache-2.0 licensing authorized within owner rights. Source export is authorized; main promotion requires successful hosted CI. Installation and deployment remain unauthorized. See `docs/PUBLICATION_CANDIDATE.md`.\n'+'\n## Contributors and licensing\n\n- [@abraxis717](https://github.com/abraxis717) ([X](https://x.com/abraxis717)) — Elpis development and HexaFlake computational implementation.\n- [@Akitti](https://x.com/Akitti) — contributor to Elpis through the original HexaFlake concept and geometric architecture.\n\nGeodome derives from [HexaFlake](https://github.com/abraxis717/HexaFlake). See [contributors](CONTRIBUTORS.md), [native licensing and provenance](LICENSES/NATIVE_PROVENANCE.md) and [NOTICE](NOTICE).\n'
+
+_foundation_readme=readme
+
+def readme(d):
+ return _foundation_readme(d)+'\n## GPTMonodromy foundation\n\nSee [native foundational operational substrate](docs/GPTMONODROMY_FOUNDATION.md) for implemented capabilities, ownership contracts and successor development.\n'
+
 if __name__=='__main__':
  validate(pathlib.Path(sys.argv[1]));print('SUCCESSOR_BOUNDARY=PASS')

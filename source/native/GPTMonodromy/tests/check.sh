@@ -7,12 +7,12 @@ grep -E 'NONFLAT|^V=|VERIFY' verify.log
 grep -v '^RAW' bench.log >summary.log
 cat summary.log
 if [[ $(uname -s) = Linux && ${SAN:-1} = 1 ]]; then
+    source "$m/tests/sanitize.sh"
     "$CC" "${flags[@]}" -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie \
-        "$m/tests/verify.c" "$n/GPTMonodromy/src/m0.c" build/libcr5_production.a -lm -o verify-san
+        "$m/tests/verify.c" instrumented/libcr5_production.a -lm -o verify-san
     export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
     ./verify-san >san.log
     cmp verify.log san.log
-    source "$m/tests/sanitize.sh"
 fi
 python3 - <<'PY'
 from pathlib import Path

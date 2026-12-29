@@ -74,4 +74,12 @@ hecs_funnel_status hecs_native_admit(
 #ifdef __cplusplus
 }
 #endif
+
+/*
+ * Explicit local numerical effect.
+ * Does not change the governor's global mode.
+ */
+#define HECS_NATIVE_LOCAL_REFINEMENT 0x100u
+#define HECS_NATIVE_PROPAGATION 0x101u
+
 #endif

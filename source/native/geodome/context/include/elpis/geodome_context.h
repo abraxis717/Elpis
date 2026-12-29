@@ -47,6 +47,16 @@ typedef struct {
     uint32_t allocated_leaves;
 } gdc_stats;
 
+
+/*
+ * Exact initial directory metadata allocation.
+ * No allocation, payload access or directory mutation.
+ * Output remains unchanged on failure.
+ */
+gdc_status gdc_metadata_plan(
+    uint32_t page_bytes,
+    size_t *out);
+
 gdc_status gdc_create(uint32_t page_bytes,
                       gdc_directory **out);
 

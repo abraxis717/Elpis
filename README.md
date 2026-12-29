@@ -36,3 +36,7 @@ First-party Apache-2.0 licensing authorized within owner rights. Source export i
 - [@Akitti](https://x.com/Akitti) — contributor to Elpis through the original HexaFlake concept and geometric architecture.
 
 Geodome derives from [HexaFlake](https://github.com/abraxis717/HexaFlake). See [contributors](CONTRIBUTORS.md), [native licensing and provenance](LICENSES/NATIVE_PROVENANCE.md) and [NOTICE](NOTICE).
+
+## GPTMonodromy foundation
+
+See [native foundational operational substrate](docs/GPTMONODROMY_FOUNDATION.md) for implemented capabilities, ownership contracts and successor development.
