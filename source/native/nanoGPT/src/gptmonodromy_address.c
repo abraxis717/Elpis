@@ -7,3 +7,7 @@ int ngpt_address_read(const ct_runtime *owner,const eve_coordinate *snapshot,
     if(!word||word->abi!=M0_ABI||word->profile!=M0_M)return CT_INVALID;
     return m0_owner_read(owner,snapshot,expected,key,word,out);
 }
+
+#include "ngpt_objective.inc"
+
+#include "ngpt_governor.inc"

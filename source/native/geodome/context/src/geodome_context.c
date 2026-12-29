@@ -46,13 +46,51 @@ static uint32_t page_length(const gdc_directory *d,
         ? remaining : d->page_bytes;
 }
 
+
+gdc_status gdc_metadata_plan(
+    uint32_t page_bytes,
+    size_t *out)
+{
+    uint32_t pages, roots;
+    size_t bytes;
+
+    if (!out || !valid_page_size(page_bytes))
+        return GDC_RANGE;
+
+    pages = (GDC_CAPACITY + page_bytes - 1u)
+            / page_bytes;
+
+    roots = (pages + LEAF_SIZE - 1u)
+            / LEAF_SIZE;
+
+    if ((size_t)roots >
+        (SIZE_MAX - sizeof(gdc_directory))
+        / sizeof(gdc_leaf *))
+        return GDC_LIMIT;
+
+    bytes = sizeof(gdc_directory) +
+            (size_t)roots * sizeof(gdc_leaf *);
+
+    if (bytes > GDC_DIRECTORY_LIMIT)
+        return GDC_LIMIT;
+
+    *out = bytes;
+    return GDC_OK;
+}
+
 gdc_status gdc_create(uint32_t page_bytes,
                       gdc_directory **out)
 {
     gdc_directory *d;
+    size_t metadata;
+    gdc_status status;
 
-    if (!out || !valid_page_size(page_bytes))
+    if (!out)
         return GDC_RANGE;
+
+    status = gdc_metadata_plan(page_bytes, &metadata);
+    if (status != GDC_OK)
+        return status;
 
     d = calloc(1, sizeof(*d));
     if (!d)
@@ -72,8 +110,7 @@ gdc_status gdc_create(uint32_t page_bytes,
         return GDC_ALLOC;
     }
 
-    d->metadata = sizeof(*d) +
-                  d->roots * sizeof(*d->root);
+    d->metadata = metadata;
 
     d->revision = 1u;
 

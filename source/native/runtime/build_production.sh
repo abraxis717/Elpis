@@ -3,12 +3,12 @@ set -Eeuo pipefail
 trap 'rc=$?; echo "HOLD_PROD_BUILD_LINE=$LINENO RC=$rc COMMAND=$BASH_COMMAND" >&2' ERR
 SRC=$1; OUT=$2; N=$SRC/native; R=$N/runtime; G=$N/geodome; C=$N/cgc; E=$N/ECS_C/enrollment; S=$N/ECS_C/session; H=$N/substrate; K=$N/ECS_G; B=$R/cognitive_binding; D=$R/cognitive_transaction
 mkdir -p "$OUT"
-incs=("$N/nanoGPT/include/elpis" "$N/H_ECS/include/elpis" "$G/scheduler/include" "$G/include" "$G/state/include" "$H/include" "$C/include" "$E/include" "$S/include" "$K/include" "$B/include" "$D/include" "$G/state/src" "$G/scheduler/src" "$C/src" "$E/src" "$D/src" "$R")
+incs=("$N/nanoGPT/include/elpis" "$N/H_ECS/include/elpis" "$G/scheduler/include" "$G/context/include" "$G/include" "$G/state/include" "$H/include" "$C/include" "$E/include" "$S/include" "$K/include" "$B/include" "$D/include" "$G/state/src" "$G/scheduler/src" "$C/src" "$E/src" "$D/src" "$R")
 flags=(-std=c11 -O2 -Wall -Wextra -Wpedantic -Werror -fPIC -fvisibility=hidden -ffp-contract=off -fno-fast-math -fno-builtin-malloc -fno-builtin-calloc)
-flags+=("-I$G/sparse/include" -DGDP_STANDALONE)
+flags+=("-I$G/sparse/include" -DGDP_STANDALONE "-I$N/GPTMonodromy/include" "-I$N/GPTMonodromy/integration")
 for i in "${incs[@]}"; do flags+=("-I$i");done
 for f in check_evidence create destroy entity_at entity_find next_entity_id read_coordinate transition; do flags+=("-Delpis_ecs_c_session_${f}=cr5_session_${f}");done
-units=("$N/nanoGPT/src/nanogpt.c" "$N/nanoGPT/src/nanogpt_native.c" "$N/H_ECS/src/hecs_typed_admission.c" "$G/sparse/src/geodome_packed.c" "$G/sparse/src/geodome_procedural.c" "$G/sparse/src/geodome_edge_rank.c" "$G/sparse/src/geodome_sparse.c" "$G/sparse/src/geodome_embedded.c" "$G/src/geodome_address.c" "$C/src/cgc_r97w.c" "$K/src/ecsg_math.c" "$H/src/sha256.c" "$B/src/cognitive_binding.c" "$D/src/evidence_image.c" "$D/src/state_image.c" "$D/src/pool_image.c" "$R/cr5_borrowed_coordinator.c" "$R/reusable_scheduler.c" "$R/production_capabilities.c")
+units=("$N/nanoGPT/src/nanogpt.c" "$N/nanoGPT/src/nanogpt_native.c" "$N/H_ECS/src/hecs_typed_admission.c" "$G/sparse/src/geodome_packed.c" "$G/sparse/src/geodome_procedural.c" "$G/sparse/src/geodome_edge_rank.c" "$G/sparse/src/geodome_sparse.c" "$G/sparse/src/geodome_embedded.c" "$G/src/geodome_address.c" "$G/context/src/geodome_context.c" "$G/context/src/geodome_context_geometry.c" "$C/src/cgc_r97w.c" "$K/src/ecsg_math.c" "$H/src/sha256.c" "$B/src/cognitive_binding.c" "$D/src/evidence_image.c" "$D/src/state_image.c" "$D/src/pool_image.c" "$R/cr5_borrowed_coordinator.c" "$R/reusable_scheduler.c" "$R/production_capabilities.c" "$N/GPTMonodromy/src/m0.c" "$N/nanoGPT/src/gptmonodromy_address.c")
 objects=(); for u in "${units[@]}"; do o="$OUT/$(basename "${u%.c}").o"; "${CC:-gcc}" "${flags[@]}" -c "$u" -o "$o"; objects+=("$o");done
 rm -f "$OUT/libcr5_production.a"; ar rcs "$OUT/libcr5_production.a" "${objects[@]}"
 python3 -I -B - "$OUT/libcr5_production.a" <<'PY'
@@ -58,8 +58,8 @@ def object_members(members):
 def validate_members(members):
     objects=object_members(members)
 
-    assert len(objects)==19, objects
-    assert len(set(objects))==19, 'duplicate archive member'
+    assert len(objects)==23, objects
+    assert len(set(objects))==23, 'duplicate archive member'
     expected_objects={
         'nanogpt.o',
         'nanogpt_native.o',
@@ -70,6 +70,8 @@ def validate_members(members):
         'geodome_sparse.o',
         'geodome_embedded.o',
         'geodome_address.o',
+        'geodome_context.o',
+        'geodome_context_geometry.o',
         'cgc_r97w.o',
         'ecsg_math.o',
         'sha256.o',
@@ -80,6 +82,8 @@ def validate_members(members):
         'cr5_borrowed_coordinator.o',
         'reusable_scheduler.o',
         'production_capabilities.o',
+        'm0.o',
+        'gptmonodromy_address.o',
     }
     assert set(objects)==expected_objects, objects
 
@@ -92,10 +96,17 @@ refs={r[-1] for r in rows if r[-2]=='U' and r[-1].startswith('cr5_session_')}
 expected={'cr5_session_'+n for n in ('check_evidence','entity_at','entity_find','next_entity_id','read_coordinate','create','destroy','transition')}
 assert refs==expected,refs
 owners=collections.Counter(r[-1] for r in rows if r[-2] in ('T','D','B','R'))
-assert all(owners[n]==1 for n in expected|{'ngpt_infer','ngpt_governor_propose','ngpt_native_encode','ngpt_native_propose','ct_governor_observe','ct_governor_admit_mode','hecs_native_observe','hecs_native_admit','ct_create_borrowed','ct_commit','eve_commit','gds_create','cgp_create','gsc_create','gsc_workspace_reserve','ct_budget_start','ct_budget_end','ct_budget_open','ct_budget_usage'})
+assert all(owners[n]==1 for n in expected|{'ngpt_infer','ngpt_governor_propose','ngpt_native_encode','ngpt_native_propose','ct_governor_observe','ct_governor_admit_mode','hecs_native_observe','hecs_native_admit','ct_create_borrowed','ct_commit','eve_commit','gds_create','cgp_create','gsc_create','gsc_workspace_reserve','ct_budget_start','ct_budget_end','ct_budget_open','ct_budget_usage','m0_owner_read','ngpt_address_read','m0_resolve','m0_then','m0_inverse','m0_apply','m0_label'})
+assert all(owners[n]==1 for n in {
+    'gdc_create','gdc_destroy','gdc_inspect','gdc_metadata_plan',
+    'gdc_publish','gdc_remove','gdc_apply',
+    'gdc_resolve','gdc_resolve_mapping',
+    'gdc_validate_mapping','gdc_geometry_resolve',
+    'ct_context_inspect','ct_context_resolve_mapping','ct_context_validate_mapping'
+}), 'directory capability ownership'
 assert not any('probe' in n or n.startswith('cr5_retained_') for n in owners)
 members=subprocess.check_output(['ar','t',p],text=True).splitlines()
 objects=validate_members(members)
 print('PROD_ARCHIVE_METADATA_ENTRIES='+str(len(members)-len(objects)))
-print('PROD_NATIVE_TRANSLATION_UNITS=19\nPROD_CAPABILITY_SYMBOL_OWNERSHIP=PASS\nPROD_TEST_PROBE_SYMBOLS=0\nPROD_STRICT_ARCHIVE=PASS')
+print('PROD_NATIVE_TRANSLATION_UNITS=23\nPROD_CAPABILITY_SYMBOL_OWNERSHIP=PASS\nPROD_TEST_PROBE_SYMBOLS=0\nPROD_STRICT_ARCHIVE=PASS')
 PY

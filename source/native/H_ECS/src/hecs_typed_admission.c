@@ -3,7 +3,8 @@
 
 static int valid_operation(uint32_t op, uint32_t mode)
 {
-    if(op == HECS_NATIVE_COMMIT)
+    if(op == HECS_NATIVE_COMMIT ||
+       (op == HECS_NATIVE_LOCAL_REFINEMENT || op==HECS_NATIVE_PROPAGATION))
         return mode == 0;
     if(op == HECS_NATIVE_MODE)
         return mode < HECS_FUNNEL_MODE_COUNT;
@@ -101,7 +102,9 @@ hecs_funnel_status hecs_native_admit(
        !valid_transaction(candidate.operation,candidate.transaction))
         return HECS_FUNNEL_INVALID;
 
-    if(candidate.operation==HECS_NATIVE_COMMIT && !apply)
+    if((candidate.operation==HECS_NATIVE_COMMIT ||
+        (candidate.operation==HECS_NATIVE_LOCAL_REFINEMENT || candidate.operation==HECS_NATIVE_PROPAGATION))
+       && !apply)
         return HECS_FUNNEL_INVALID;
 
     if(state->revision==UINT64_MAX)
@@ -124,7 +127,8 @@ hecs_funnel_status hecs_native_admit(
         goto release;
     }
 
-    if(candidate.operation==HECS_NATIVE_COMMIT){
+    if(candidate.operation==HECS_NATIVE_COMMIT ||
+       (candidate.operation==HECS_NATIVE_LOCAL_REFINEMENT || candidate.operation==HECS_NATIVE_PROPAGATION)){
         if(apply(owner,&candidate)){
             rc=HECS_FUNNEL_OWNER_FAILED;
             goto release;

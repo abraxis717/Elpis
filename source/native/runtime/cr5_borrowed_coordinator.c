@@ -1,3 +1,7 @@
+#include <elpis/geodome_context.h>
+#include <elpis/geodome_context_geometry.h>
+#include "../GPTMonodromy/include/m0.h"
+extern uint32_t m0_known_arc_label(uint32_t,uint32_t,uint32_t);
 #include "hecs_typed_admission.h"
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "borrowed.h"
@@ -30,7 +34,7 @@ struct ct_runtime {
     ct_gds_enrollment_workspace *gds_enrollment_workspace;
     hecs_funnel_state admission;
 
-    gd_index *index; elpis_ecs_c_session *session; eve_store *evidence;
+    gd_index *index; gdc_directory *context_directory; elpis_ecs_c_session *session; eve_store *evidence;
     gds_state *state; cgp_pool *pool;
     gsc_workspace *transport_workspace;
     uint32_t failed,width,mode,owns_session; uint64_t token; size_t payload;
@@ -135,7 +139,10 @@ static int current(const ct_runtime *r,const eve_coordinate *expected){
         c.session.instance==expected->session.instance&&c.session.generation==expected->session.generation&&
         !memcmp(c.session.session,expected->session.session,32)&&!memcmp(c.session.state_root,expected->session.state_root,32)?0:CT_STALE;
 }
-void ct_destroy(ct_runtime *r){if(r){gsc_workspace_destroy(r->transport_workspace);eve_destroy(r->evidence);ct_gds_workspace_destroy(r->gds_workspace);
+void ct_destroy(ct_runtime *r){if(r){
+    if(r->context_directory)
+        gdc_destroy(r->context_directory);
+gsc_workspace_destroy(r->transport_workspace);eve_destroy(r->evidence);ct_gds_workspace_destroy(r->gds_workspace);
         ct_gds_enrollment_destroy(r->gds_enrollment_workspace);
         gds_destroy(r->state);cgp_destroy(r->pool);gd_destroy(r->index);if(r->owns_session&&r->session)elpis_ecs_c_session_destroy(r->session);free(r->enrollment_entries);free(r);}}
 static int create_common(const ct_config *c,elpis_ecs_c_session *borrow,ct_runtime **out){
@@ -143,6 +150,9 @@ static int create_common(const ct_config *c,elpis_ecs_c_session *borrow,ct_runti
     ct_runtime *r=calloc(1,sizeof *r);if(!r)return ELPIS_ECS_C_NOMEM;
     r->budget=&r->ledger;
     int rc=gd_create(&r->index);if(rc)goto fail;
+    rc=gdc_create(1024u,&r->context_directory);
+    if(rc)goto fail;
+
     if(borrow){r->session=borrow;}else{r->owns_session=1;rc=elpis_ecs_c_session_create(&c->session,&r->session);if(rc)goto fail;}
     rc=eve_create(r->session,c->records,c->links,&r->evidence);if(rc)goto fail;
     r->width=c->width;r->payload=sizeof *r+gd_payload_bytes(r->index);
@@ -217,7 +227,15 @@ int ct_stats_read(const ct_runtime *r,ct_stats *out){
     if(!r||!out)return CT_INVALID;
     gds_stats g;cgp_stats p;eve_stats e;int rc=gds_inspect(r->state,&g);if(rc)return rc;
     rc=cgp_stats_read(r->pool,&p);if(rc)return rc;rc=eve_inspect(r->evidence,&e);if(rc)return rc;
-    *out=(ct_stats){g.resident,p.resident,e.records,e.locators,r->token!=0,r->failed,r->payload};return 0;
+    gdc_stats context_stats;
+    rc=gdc_inspect(r->context_directory,&context_stats);
+    if(rc)return rc;
+    if(context_stats.metadata_bytes>SIZE_MAX-r->payload)
+        return CT_INVARIANT;
+    *out=(ct_stats){g.resident,p.resident,e.records,e.locators,
+        r->token!=0,r->failed,
+        r->payload+context_stats.metadata_bytes};
+    return 0;
 }
 int ct_entity_at(const ct_runtime *r,uint32_t i,elpis_ecs_c_entity *out){return r&&out?elpis_ecs_c_session_entity_at(r->session,i,out):CT_INVALID;}
 int ct_next_entity(const ct_runtime *r,uint8_t k,const uint8_t l[32],uint8_t out[32]){return r&&l&&out?elpis_ecs_c_session_next_entity_id(r->session,k,l,out):CT_INVALID;}
@@ -453,8 +471,9 @@ cgp_handle handle;
 }
 typedef struct {const cgp_pool *pool;uint32_t mode;
     const ct_cell_overlay *overlay;
+    uint32_t monodromy;
 } ct_transport_context;
-static int ct_message(void *opaque,uint32_t arc,uint32_t u,uint32_t v,const double *row,uint32_t w,double *out){
+static int ct_message_base(void *opaque,uint32_t arc,uint32_t u,uint32_t v,const double *row,uint32_t w,double *out){
     (void)arc;(void)v;
     const ct_transport_context *ctx=opaque;
     if(w!=3)return CT_INVALID;
@@ -481,15 +500,88 @@ static int ct_message(void *opaque,uint32_t arc,uint32_t u,uint32_t v,const doub
 
     return cgp_query(ctx->pool,&h,CGR_SLOW,x,1,out);
 }
+
+/*
+ * Candidate numerical representation of S3.
+ * Status-returning qualified monodromy ABI.
+ *
+ * Supports aliasing. Publishes output only
+ * after the complete action has succeeded.
+ */
+int ct_monodromy_message(
+    uint32_t op,
+    const double row[3],
+    double out[3]
+){
+    if(op>=6||!row||!out)
+        return CT_INVALID;
+
+    double next[3];
+
+    for(unsigned i=0;i<3;i++){
+        unsigned j=0;
+
+        if(m0_apply(op,i,&j)!=0||j>=3)
+            return CT_INVARIANT;
+
+        next[j]=row[i];
+    }
+
+    memcpy(out,next,sizeof(next));
+
+    return 0;
+}
+
+/*
+ * Existing numerical operator followed by
+ * the actual directed physical arc action.
+ */
+static int ct_message(
+    void *opaque,
+    uint32_t arc,
+    uint32_t u,
+    uint32_t v,
+    const double *row,
+    uint32_t w,
+    double *out
+){
+    const ct_transport_context *ctx=opaque;
+
+    if(!ctx->monodromy)
+        return ct_message_base(
+            opaque,arc,u,v,row,w,out
+        );
+
+    if(w!=3)
+        return CT_INVALID;
+
+    double message[3];
+
+    int rc=ct_message_base(
+        opaque,arc,u,v,row,w,message
+    );
+
+    if(rc)
+        return rc;
+
+    uint32_t op=m0_known_arc_label(
+        arc,u,v
+    );
+
+    return ct_monodromy_message(
+        op,message,out
+    );
+}
+
 static int ct_inbox(void *opaque,uint32_t vertex,const double *old,const gsc_message *messages,uint32_t n,uint32_t w,double *out){
     (void)opaque;(void)vertex;(void)old;
     if(!n||w!=3)return CT_INVALID;
     for(uint32_t j=0;j<w;j++){double sum=0.0;for(uint32_t i=0;i<n;i++)sum+=messages[i].row[j];out[j]=sum/(double)n;}
     return 0;
 }
-int ct_propagate(ct_runtime *r,uint64_t t,const uint32_t *codes,uint32_t n,
+static int ct_propagate_impl(ct_runtime *r,uint64_t t,const uint32_t *codes,uint32_t n,
                  const uint32_t *arcs,uint32_t m,const uint32_t *seeds,uint32_t ns,
-                 gsc_limits limits,uint32_t mode,gsc_stats *out){
+                 gsc_limits limits,uint32_t mode,uint32_t monodromy,gsc_stats *out){
     int rc=active(r,t);if(rc)return rc;
     if(ct_operation_mode(r) && (ct_operation_mode(r)!=2 || mode!=CT_TRANSPORT_CGC))return poison(r,CT_MODE);
     if(!codes||!seeds||!out||!n||n>GSC_MAX_ENROLLED||!ns||ns>n||m>6*n||(!arcs&&m)||r->width!=3||mode>CT_TRANSPORT_CGC)return poison(r,CT_INVALID);
@@ -564,7 +656,8 @@ int ct_propagate(ct_runtime *r,uint64_t t,const uint32_t *codes,uint32_t n,
 
     ct_transport_context ctx={
         v.pool,mode,
-        &r->cell_overlay
+        &r->cell_overlay,
+        monodromy
     };gsc_stats result;
     for(uint32_t i=0;i<limits.max_rounds;i++){
         gsc_round round;rc=gsc_step(s,ct_message,ct_inbox,&ctx,&round);if(rc)goto done;
@@ -577,6 +670,37 @@ done:{gsc_rc clear=gsc_workspace_clear(r->transport_workspace);if(clear&&!rc)rc=
     if(rc)return poison(r,rc);
     ct_operation_mode_set(r,(ct_operation_mode(r)==2)?4:3);*out=result;return 0;
 }
+
+/* Historical propagation ABI. */
+int ct_propagate(
+    ct_runtime *r,uint64_t t,
+    const uint32_t *codes,uint32_t n,
+    const uint32_t *arcs,uint32_t m,
+    const uint32_t *seeds,uint32_t ns,
+    gsc_limits limits,uint32_t mode,
+    gsc_stats *out
+){
+    return ct_propagate_impl(
+        r,t,codes,n,arcs,m,seeds,ns,
+        limits,mode,0,out
+    );
+}
+
+/* Explicit arc-dependent numerical transport. */
+int ct_propagate_monodromy(
+    ct_runtime *r,uint64_t t,
+    const uint32_t *codes,uint32_t n,
+    const uint32_t *arcs,uint32_t m,
+    const uint32_t *seeds,uint32_t ns,
+    gsc_limits limits,uint32_t mode,
+    gsc_stats *out
+){
+    return ct_propagate_impl(
+        r,t,codes,n,arcs,m,seeds,ns,
+        limits,mode,1,out
+    );
+}
+
 static int ct_commit_authoritative(ct_runtime *r,uint64_t t,eve_receipt *out){
     int rc=active(r,t);if(rc)return rc;if(!out)return poison(r,CT_INVALID);
     /* All staging work is done, no external access or concurrent callbacks.
@@ -837,7 +961,7 @@ extern int ct_scheduler_payload_plan(uint32_t,uint32_t,size_t*);
  * Session and Rust Context are charged separately by Rust.
  * No allocation, callbacks, session access or state mutation.
  */
-int ct_residency_payload_plan(
+static int ct_residency_payload_plan_base(
     uint32_t cells,uint32_t records,uint32_t links,
     uint32_t width,size_t *out)
 {
@@ -891,6 +1015,39 @@ int ct_residency_payload_plan(
     *out=total;
     return 0;
 }
+
+int ct_residency_payload_plan(
+    uint32_t cells,
+    uint32_t records,
+    uint32_t links,
+    uint32_t width,
+    size_t *out)
+{
+    size_t base=0, metadata=0;
+    int rc;
+
+    if(!out)
+        return CT_INVALID;
+
+    rc=ct_residency_payload_plan_base(
+        cells,records,links,width,&base
+    );
+
+    if(rc)
+        return rc;
+
+    rc=gdc_metadata_plan(1024u,&metadata);
+
+    if(rc)
+        return rc;
+
+    if(metadata>SIZE_MAX-base)
+        return CT_INVARIANT;
+
+    *out=base+metadata;
+    return 0;
+}
+
 
 
 /*
@@ -1105,4 +1262,1485 @@ int ct_governor_admit_mode(
         default:
             return CT_INVALID;
     }
+}
+
+/* Supported deterministic monodromy observation. */
+#include "../GPTMonodromy/integration/owner.inc"
+
+/* M2C: snapshot-bound, read-only geometric queries.
+ * No topology duplication, enrollment or numerical mutation.
+ */
+static int gm_query_guard(
+    const ct_runtime *r,const eve_coordinate *snapshot
+){
+    if(!r||!snapshot)return CT_INVALID;
+    if(r->failed)return CT_POISONED;
+    if(r->token||r->admission.busy)return CT_BUSY;
+
+    int rc=current(r,snapshot);
+    if(rc)return rc;
+
+    return tb_charge(
+        r,(ct_turn_budget){.v={[TB_READS]=1}}
+    );
+}
+
+typedef struct {
+    uint32_t code,vertex;
+    int32_t x,y;
+    uint32_t count;
+    uint32_t neighbors[6];
+    uint32_t arcs[6];
+} gm_vertex_view;
+
+/* Complete one-hop observation. No partial output on refusal. */
+int gm_vertex_observe(
+    const ct_runtime *r,const eve_coordinate *snapshot,
+    uint32_t code,gm_vertex_view *out
+){
+    if(!out)return CT_INVALID;
+
+    int rc=gm_query_guard(r,snapshot);
+    if(rc)return rc;
+
+    gm_vertex_view next={0};
+    next.code=code;
+
+    rc=gd_resolve_code(r->index,code,&next.vertex);
+    if(rc)return CT_INVALID;
+
+    rc=gd_coordinate(GD_DEPTH,code,&next.x,&next.y);
+    if(rc)return CT_INVALID;
+
+    rc=gd_neighbors(
+        r->index,next.vertex,next.neighbors,&next.count
+    );
+    if(rc||next.count>6)return CT_INVALID;
+
+    for(uint32_t i=0;i<next.count;i++){
+        rc=gd_arc_id(
+            r->index,next.vertex,next.neighbors[i],&next.arcs[i]
+        );
+        if(rc)return CT_INVALID;
+    }
+
+    *out=next;
+    return 0;
+}
+
+int gm_code_of(
+    const ct_runtime *r,const eve_coordinate *snapshot,
+    uint32_t vertex,uint32_t *out
+){
+    if(!out)return CT_INVALID;
+
+    int rc=gm_query_guard(r,snapshot);
+    if(rc)return rc;
+
+    uint32_t next;
+    if(gd_vertex_code(r->index,vertex,&next))return CT_INVALID;
+
+    *out=next;
+    return 0;
+}
+
+typedef struct {
+    uint32_t source,destination;
+} gm_arc_view;
+
+int gm_arc_observe(
+    const ct_runtime *r,const eve_coordinate *snapshot,
+    uint32_t arc,gm_arc_view *out
+){
+    if(!out)return CT_INVALID;
+
+    int rc=gm_query_guard(r,snapshot);
+    if(rc)return rc;
+
+    gm_arc_view next={0};
+
+    if(gd_arc_endpoints(
+        r->index,arc,&next.source,&next.destination
+    ))return CT_INVALID;
+
+    *out=next;
+    return 0;
+}
+
+int gm_prefix_population(
+    const ct_runtime *r,const eve_coordinate *snapshot,
+    uint32_t depth,uint32_t code,uint32_t *out
+){
+    if(!out)return CT_INVALID;
+
+    int rc=gm_query_guard(r,snapshot);
+    if(rc)return rc;
+
+    uint32_t next;
+    if(gd_prefix_count(r->index,depth,code,&next))
+        return CT_INVALID;
+
+    *out=next;
+    return 0;
+}
+
+int gm_resident_locator(
+    const ct_runtime *r,const eve_coordinate *snapshot,
+    uint32_t code,eve_locator *out
+){
+    if(!out)return CT_INVALID;
+
+    int rc=gm_query_guard(r,snapshot);
+    if(rc)return rc;
+
+    cb_view view=ct_live_view(r);
+    eve_locator next;
+
+    rc=cb_locator(&view,code,&next);
+    if(rc)return rc;
+
+    rc=cb_validate(&view,&next);
+    if(rc)return rc;
+
+    *out=next;
+    return 0;
+}
+
+/* M2C bounded candidate discovery.
+ * Prefix grouping is independent of physical adjacency.
+ * Candidate discovery does not grant execution authority.
+ */
+enum { GM_PREFIX_CAP=64, GM_NEIGHBOR_CAP=6 };
+
+typedef struct {
+    uint32_t count;
+    uint32_t population;
+    uint32_t next_offset;
+    uint32_t vertices[GM_PREFIX_CAP];
+} gm_prefix_view;
+
+int gm_prefix_page(
+    const ct_runtime *r,const eve_coordinate *snapshot,
+    uint32_t depth,uint32_t code,
+    uint32_t offset,uint32_t limit,gm_prefix_view *out
+){
+    if(!out||!limit||limit>GM_PREFIX_CAP)return CT_INVALID;
+
+    int rc=gm_query_guard(r,snapshot);
+    if(rc)return rc;
+
+    gm_prefix_view next={0};
+
+    if(gd_prefix_count(
+        r->index,depth,code,&next.population
+    ))return CT_INVALID;
+
+    if(offset>next.population)return CT_INVALID;
+
+    uint32_t remaining=next.population-offset;
+    uint32_t n=remaining<limit?remaining:limit;
+
+    if(n){
+        rc=tb_charge(
+            r,(ct_turn_budget){.v={[TB_READS]=n}}
+        );
+        if(rc)return rc;
+
+        rc=gd_prefix_page(
+            r->index,depth,code,offset,n,
+            next.vertices,&next.count
+        );
+
+        if(rc||next.count!=n)return CT_INVARIANT;
+    }
+
+    next.next_offset=offset+next.count;
+
+    *out=next;
+    return 0;
+}
+
+typedef struct {
+    uint32_t code,vertex,arc,reserved;
+    eve_locator locator;
+} gm_resident_candidate;
+
+typedef struct {
+    uint32_t count;
+    uint32_t examined;
+    gm_resident_candidate candidates[GM_NEIGHBOR_CAP];
+} gm_neighbor_view;
+
+/* An absent physical/adaptive pair is ordinary nonresidency.
+ * A mismatched pair is an invariant failure.
+ */
+static int gm_residency(
+    const cb_view *view,uint32_t vertex,uint32_t *resident
+){
+    gds_handle state;
+    cgp_handle cell;
+
+    int gs=gds_handle_of(view->state,vertex,&state);
+    int cs=cgp_handle_of(view->pool,vertex,&cell);
+
+    if(gs==GDS_OK&&cs==CGR_OK){
+        *resident=1;
+        return 0;
+    }
+
+    if(gs==GDS_OK||cs==CGR_OK)return CT_INVARIANT;
+
+    if(gs!=GDS_NONRESIDENT||cs!=CGR_STATE)
+        return CT_INVARIANT;
+
+    *resident=0;
+    return 0;
+}
+
+int gm_resident_neighbors(
+    const ct_runtime *r,const eve_coordinate *snapshot,
+    uint32_t code,gm_neighbor_view *out
+){
+    if(!out)return CT_INVALID;
+
+    int rc=gm_query_guard(r,snapshot);
+    if(rc)return rc;
+
+    uint32_t origin,neighbors[GM_NEIGHBOR_CAP],count=0;
+
+    if(gd_resolve_code(r->index,code,&origin))
+        return CT_INVALID;
+
+    if(gd_neighbors(r->index,origin,neighbors,&count)
+       ||count>GM_NEIGHBOR_CAP)
+        return CT_INVARIANT;
+
+    rc=tb_charge(
+        r,(ct_turn_budget){
+            .v={[TB_READS]=count,[TB_ARCS]=count}
+        }
+    );
+    if(rc)return rc;
+
+    gm_neighbor_view next={0};
+    cb_view view=ct_live_view(r);
+
+    for(uint32_t i=0;i<count;i++){
+        uint32_t resident=0;
+        uint32_t vertex=neighbors[i];
+
+        rc=gm_residency(&view,vertex,&resident);
+        if(rc)return rc;
+
+        next.examined++;
+
+        if(!resident)continue;
+
+        gm_resident_candidate candidate={0};
+        candidate.vertex=vertex;
+
+        if(gd_vertex_code(
+            r->index,vertex,&candidate.code
+        ))return CT_INVARIANT;
+
+        if(gd_arc_id(
+            r->index,origin,vertex,&candidate.arc
+        ))return CT_INVARIANT;
+
+        rc=cb_locator(
+            &view,candidate.code,&candidate.locator
+        );
+        if(rc)return rc;
+
+        rc=cb_validate(&view,&candidate.locator);
+        if(rc)return rc;
+
+        next.candidates[next.count++]=candidate;
+    }
+
+    *out=next;
+    return 0;
+}
+
+/* Qualified intrinsic Geodome anchor routing. */
+#include "../GPTMonodromy/src/gm_anchor.inc"
+
+static int gm_anchor_owner_status(int rc)
+{
+    switch(rc){
+        case GM_OK:return 0;
+        case GM_INVALID:return CT_INVALID;
+        case GM_GEOMETRY:
+        case GM_STALLED:return CT_INVARIANT;
+        default:return CT_INVARIANT;
+    }
+}
+
+int gm_owner_anchor_descriptor(
+    const ct_runtime *r,const eve_coordinate *snapshot,
+    uint32_t code,int8_t out[GM_AXES])
+{
+    if(!out)return CT_INVALID;
+
+    int rc=gm_query_guard(r,snapshot);
+    if(rc)return rc;
+
+    uint32_t vertex;
+
+    rc=gd_resolve_code(r->index,code,&vertex);
+    if(rc)return CT_INVALID;
+
+    rc=tb_charge(r,(ct_turn_budget){
+        .v={[TB_READS]=7}
+    });
+
+    if(rc)return rc;
+
+    return gm_anchor_owner_status(
+        gm_anchor_descriptor(r->index,vertex,out));
+}
+
+int gm_owner_anchor_word(
+    const ct_runtime *r,const eve_coordinate *snapshot,
+    uint32_t origin_code,uint32_t axis,
+    uint32_t polarity,uint32_t budget,
+    gm_anchor_route *out)
+{
+    if(!out||axis>=GM_AXES||polarity>=2||
+       budget>GM_WORD_CAP)
+        return CT_INVALID;
+
+    int rc=gm_query_guard(r,snapshot);
+    if(rc)return rc;
+
+    uint32_t origin;
+
+    rc=gd_resolve_code(r->index,origin_code,&origin);
+    if(rc)return CT_INVALID;
+
+    /* Conservative reservation before geometric work.
+       Includes target XYZ, current XYZ, neighborhood,
+       and up to six neighboring XYZ evaluations. */
+    rc=tb_charge(r,(ct_turn_budget){
+        .v={
+            [TB_READS]=1u+8u*(uint64_t)budget,
+            [TB_ARCS]=budget
+        }
+    });
+
+    if(rc)return rc;
+
+    return gm_anchor_owner_status(
+        gm_anchor_word(
+            r->index,origin,axis,polarity,budget,out));
+}
+
+/*
+ * Resolve a bounded physical word against the
+ * authoritative owner snapshot.
+ *
+ * Geometry-only observation:
+ * no implicit residency, enrollment, evidence
+ * admission, numerical read or state mutation.
+ *
+ * Fuel is reserved before traversal. The caller
+ * supplies a readable bounded arc array.
+ */
+int gm_owner_resolve_word(
+    const ct_runtime *r,
+    const eve_coordinate *snapshot,
+    const m0_request *word,
+    m0_route *out)
+{
+    if(!word || !out ||
+       word->abi!=M0_ABI ||
+       word->profile!=M0_M ||
+       word->sheet>=3 ||
+       word->length>M0_CAP ||
+       (word->length!=0 && !word->arcs))
+        return CT_INVALID;
+
+    int rc=gm_query_guard(r,snapshot);
+    if(rc)return rc;
+
+    rc=tb_charge(r,(ct_turn_budget){
+        .v={
+            [TB_READS]=2,
+            [TB_ARCS]=word->length
+        }
+    });
+
+    if(rc)return rc;
+
+    m0_route next;
+
+    rc=m0_resolve(r->index,word,&next);
+    if(rc)return CT_INVALID;
+
+    *out=next;
+    return 0;
+}
+
+int gm_governor_validate_snapshot(
+    const ct_runtime *r,
+    const eve_coordinate *snapshot)
+{
+    return gm_query_guard(r,snapshot);
+}
+
+#include "../GPTMonodromy/src/gm_search.inc"
+
+/*
+ * Bounded advisory geometry search.
+ *
+ * The caller owns scratch and output.
+ * No CGC enrollment or committed-state mutation.
+ *
+ * Fuel is reserved conservatively before search.
+ * No refund or admission-revision mutation.
+ */
+static int gm_search_charge(
+    void *context,uint64_t reads,uint64_t arcs)
+{
+    const ct_runtime *r=context;
+
+    return tb_charge(r,(ct_turn_budget){
+        .v={
+            [TB_READS]=reads,
+            [TB_ARCS]=arcs
+        }
+    });
+}
+
+int gm_owner_search(
+    const ct_runtime *r,
+    const eve_coordinate *snapshot,
+    const gms_request *q,
+    gms_workspace *workspace,
+    gms_result *out)
+{
+    if(!r||!snapshot||!q||!workspace||!out||
+       q->initial_sheet>=3||
+       q->required_op>=6||
+       q->max_depth>M0_CAP||
+       q->max_states==0||
+       q->max_states>GMS_CAP||
+       q->max_arcs>6u*GMS_CAP)
+        return CT_INVALID;
+
+    int rc=gm_query_guard(r,snapshot);
+
+    if(rc)return rc;
+
+    rc=gms_search_metered(
+        r->index,q,workspace,out,
+        gm_search_charge,(void *)r
+    );
+
+    switch(rc){
+        case GMS_OK:return 0;
+        case GMS_INVALID:return CT_INVALID;
+        case GMS_INVARIANT:return CT_INVARIANT;
+        default:return rc;
+    }
+}
+
+
+#include "../GPTMonodromy/include/gm_intervention.h"
+
+/*
+ * Explicit caller-authorized local row refinement.
+ *
+ * The supplied word is advisory. RuntimeCore
+ * independently resolves the route, committed
+ * evidence, resident locator and numerical effect.
+ *
+ * Success stages one row and returns a token.
+ * Publication remains exclusively ct_commit.
+ */
+
+typedef struct {
+    ct_runtime *runtime;
+    gds_handle handle;
+    double row[3];
+    uint64_t token;
+    int result;
+} ct_refinement_admission_context;
+
+static int ct_refinement_admission_sample(
+    void *owner,
+    hecs_native_coordinate *coordinate,
+    uint64_t *transaction)
+{
+    ct_refinement_admission_context *ctx=owner;
+    eve_coordinate current;
+
+    ctx->result=ct_coordinate(
+        ctx->runtime,&current
+    );
+
+    if(ctx->result)return 1;
+
+    memcpy(
+        coordinate,&current,sizeof(current)
+    );
+
+    *transaction=ctx->runtime->token;
+
+    return 0;
+}
+
+static int ct_refinement_admission_apply(
+    void *owner,
+    const hecs_native_request *request)
+{
+    ct_refinement_admission_context *ctx=owner;
+    ct_runtime *r=ctx->runtime;
+
+    if(request->operation!=
+           HECS_NATIVE_LOCAL_REFINEMENT||
+       request->mode!=0||
+       request->transaction!=0){
+        ctx->result=CT_INVALID;
+        return 1;
+    }
+
+    eve_coordinate coordinate;
+
+    memcpy(
+        &coordinate,
+        &request->coordinate,
+        sizeof coordinate
+    );
+
+    uint64_t token=0;
+
+    int rc=ct_begin(
+        r,&coordinate,&token
+    );
+
+    if(rc){
+        ctx->result=rc;
+        return 1;
+    }
+
+    if(!ct_gds_compact_begin(
+           &r->gds_overlay,
+           r->state,
+           r->gds_workspace)){
+        rc=CT_INVARIANT;
+        goto rollback;
+    }
+
+    rc=ct_gds_compact_write(
+        &r->gds_overlay,
+        &ctx->handle,
+        ctx->row,
+        1u,3u
+    );
+
+    if(rc)goto rollback;
+
+    if(ct_gds_compact_dirty(
+           &r->gds_overlay)!=1u||
+       !ct_gds_compact_publish_ready(
+           &r->gds_overlay)){
+        rc=CT_INVARIANT;
+        goto rollback;
+    }
+
+    ct_operation_mode_set(r,5u);
+
+    ctx->token=token;
+    ctx->result=0;
+
+    return 0;
+
+rollback:
+    {
+        int aborted=ct_abort(r,token);
+
+        ctx->result=aborted?
+            poison(r,aborted):rc;
+
+        return 1;
+    }
+}
+
+int gm_owner_begin_refinement(
+    ct_runtime *r,
+    const ct_governor_observation *authority,
+    const eve_key *key,
+    const eve_locator *expected,
+    const m0_request *word,
+    uint32_t expected_op,
+    double min_improvement,
+    uint64_t *out)
+{
+    if(!r||!authority||!key||!expected||
+       !word||!out||
+       word->abi!=1u||
+       word->profile!=3u||
+       word->sheet>=3u||
+       !word->length||
+       word->length>512u||
+       !word->arcs||
+       expected_op==0u||
+       expected_op>=6u||
+       !isfinite(min_improvement)||
+       min_improvement<0.0)
+        return CT_INVALID;
+
+    ct_governor_observation actual;
+
+    int rc=ct_governor_observe(r,&actual);
+
+    if(rc)return rc;
+
+    /*
+     * Authorization must match the complete
+     * original observation, including fuel.
+     */
+    if(!ct_governor_observation_equal(
+           authority,&actual))
+        return CT_STALE;
+
+    if(actual.transaction||
+       actual.poisoned||
+       !actual.turn_open)
+        return CT_AUTHORITY;
+
+    if(actual.admission_revision>=UINT64_MAX-2u)
+        return CT_INVARIANT;
+
+    /*
+     * Resolve before opening a transaction.
+     * Preserve the existing read-only guard.
+     */
+    rc=gm_query_guard(
+        r,&actual.coordinate
+    );
+
+    if(rc)return rc;
+
+    m0_view observed;
+
+    rc=m0_owner_read(
+        r,&actual.coordinate,
+        expected,key,word,&observed
+    );
+
+    if(rc)return rc;
+
+    /*
+     * This effect is local: closed physical
+     * word, nonidentity accumulated operation.
+     */
+    if(observed.route.code!=word->code||
+       observed.route.op!=expected_op)
+        return CT_AUTHORITY;
+
+    double row[3];
+    double slow[CGR_PARAMS];
+    double fast[CGR_PARAMS];
+
+    eve_locator locator;
+
+    rc=ct_read(
+        r,&actual.coordinate,
+        observed.route.code,
+        row,3,slow,fast,&locator
+    );
+
+    if(rc)return rc;
+
+    if(memcmp(row,observed.row,sizeof row))
+        return CT_INVARIANT;
+
+    /*
+     * Bound both numerical evaluations and
+     * reserve the single-row execution panel.
+     *
+     * No change to existing budget ceilings.
+     */
+    rc=tb_charge(
+        r,(ct_turn_budget){.v={
+            [TB_READS]=2,
+            [TB_PANEL]=1
+        }}
+    );
+
+    if(rc)return rc;
+
+    gmi_prediction baseline;
+    gmi_prediction candidate;
+
+    rc=gmi_evaluate(
+        slow,row,0u,&baseline
+    );
+
+    if(rc!=GMI_OK)return CT_INVARIANT;
+
+    rc=gmi_evaluate(
+        slow,row,expected_op,&candidate
+    );
+
+    if(rc!=GMI_OK)return CT_INVARIANT;
+
+    if(!(baseline.energy-candidate.energy>
+         min_improvement))
+        return CT_AUTHORITY;
+
+    gds_handle handle;
+
+    rc=gds_handle_of(
+        r->state,
+        observed.route.vertex,
+        &handle
+    );
+
+    if(rc)return rc;
+
+    if(r->gds_overlay.ready||
+       r->gds_enrollment.ready||
+       r->enrollment_overlay.ready||
+       r->cell_overlay.ready)
+        return CT_INVARIANT;
+
+
+    /*
+     * Preserve original caller authority.
+     * Do not refresh the revision after
+     * numerical evaluation.
+     *
+     * The owner has already validated the
+     * complete observation and reserved fuel.
+     */
+    hecs_native_request request;
+
+    memset(&request,0,sizeof request);
+
+    memcpy(
+        &request.coordinate,
+        &authority->coordinate,
+        sizeof request.coordinate
+    );
+
+    request.admission_revision=
+        authority->admission_revision;
+
+    request.transaction=
+        authority->transaction;
+
+    request.operation=
+        HECS_NATIVE_LOCAL_REFINEMENT;
+
+    request.mode=0;
+
+    ct_refinement_admission_context ctx;
+
+    memset(&ctx,0,sizeof ctx);
+
+    ctx.runtime=r;
+    ctx.handle=handle;
+
+    memcpy(
+        ctx.row,
+        candidate.prediction,
+        sizeof ctx.row
+    );
+
+    hecs_funnel_status admission=
+        hecs_native_admit(
+            &r->admission,
+            &ctx,
+            ct_refinement_admission_sample,
+            ct_refinement_admission_apply,
+            &request
+        );
+
+    if(admission==HECS_FUNNEL_OK){
+        *out=ctx.token;
+        return 0;
+    }
+
+    if(ctx.result)
+        return ctx.result;
+
+    switch(admission){
+        case HECS_FUNNEL_STALE:
+            return CT_STALE;
+
+        case HECS_FUNNEL_EXHAUSTED:
+            return CT_INVARIANT;
+
+        case HECS_FUNNEL_OWNER_FAILED:
+            return CT_AUTHORITY;
+
+        default:
+            return CT_INVALID;
+    }
+}
+
+
+enum { GM_PROPAGATION_PANEL_CAP = 64 };
+
+typedef struct {
+    ct_runtime *runtime;
+    uint32_t codes[GM_PROPAGATION_PANEL_CAP];
+    uint32_t arcs[GM_PROPAGATION_PANEL_CAP-1];
+    uint32_t count;
+    uint32_t seed;
+    uint32_t mode;
+    uint32_t transformed;
+    uint32_t ordered;
+    gsc_limits limits;
+    uint64_t token;
+    gsc_stats stats;
+    int result;
+} ct_propagation_admission_context;
+
+static int ct_propagation_admission_sample(
+    void *owner,
+    hecs_native_coordinate *coordinate,
+    uint64_t *transaction
+){
+    ct_propagation_admission_context *ctx=owner;
+    eve_coordinate current;
+
+    ctx->result=ct_coordinate(
+        ctx->runtime,&current
+    );
+
+    if(ctx->result)return 1;
+
+    memcpy(coordinate,&current,sizeof current);
+
+    *transaction=ctx->runtime->token;
+
+    return 0;
+}
+
+
+static int ct_execute_ordered_word(
+    ct_runtime *r,
+    uint64_t token,
+    const uint32_t *codes,
+    uint32_t count,
+    const uint32_t *arcs,
+    gsc_limits limits,
+    uint32_t mode,
+    gsc_stats *out
+){
+    if(!r||!codes||!arcs||!out||
+       count<2u||
+       count>GM_PROPAGATION_PANEL_CAP||
+       mode>1u)
+        return CT_INVALID;
+
+    int rc=active(r,token);
+
+    if(rc)
+        return rc;
+
+    if(r->mode!=0u||
+       r->enrollment_overlay.ready||
+       r->gds_overlay.ready||
+       r->cell_overlay.ready)
+        return poison(r,CT_MODE);
+
+    const uint32_t length=count-1u;
+
+    /*
+     * Occurrence order is independent of
+     * the number of unique resident cells.
+     */
+    uint32_t vertices[GM_PROPAGATION_PANEL_CAP];
+    gds_handle handles[GM_PROPAGATION_PANEL_CAP];
+
+    uint32_t unique=0u;
+
+    for(uint32_t i=0;i<count;i++){
+
+        rc=gd_resolve_code(
+            r->index,codes[i],&vertices[i]
+        );
+
+        if(rc)
+            return poison(r,rc);
+
+        rc=gds_handle_of(
+            r->state,vertices[i],&handles[i]
+        );
+
+        if(rc)
+            return poison(r,rc);
+
+        uint32_t first=1u;
+
+        for(uint32_t j=0;j<i;j++){
+
+            if(vertices[j]==vertices[i]){
+                first=0u;
+                break;
+            }
+        }
+
+        unique+=first;
+    }
+
+    /*
+     * max_rounds bounds the number of ordered
+     * edge applications, not scheduler rounds.
+     */
+    if(unique>limits.max_active||
+       length>limits.max_rounds||
+       length>limits.max_visits)
+        return poison(r,CT_FUEL);
+
+    /*
+     * Charge the entire finite execution before
+     * modifying the private numerical overlay.
+     *
+     * The owner admission already meters
+     * geometric and evidence validation.
+     */
+    rc=tb_charge(r,(ct_turn_budget){.v={
+        [TB_PANEL]=unique,
+        [TB_ARCS]=length,
+        [TB_SEEDS]=1u,
+        [TB_ROUNDS]=length,
+        [TB_VISITS]=length,
+        [TB_ACTIVE_ROUNDS]=2u*length
+    }});
+
+    if(rc)
+        return poison(r,rc);
+
+    if(!ct_gds_compact_begin(
+        &r->gds_overlay,
+        r->state,
+        r->gds_workspace
+    ))
+        return poison(r,CT_INVARIANT);
+
+    cb_view v=ct_stage_view(r);
+    ct_transport_context ctx={
+        v.pool,mode,
+        &r->cell_overlay,
+        1u
+    };
+
+    for(uint32_t i=0;i<length;i++){
+
+        double source[3];
+        double old[3];
+        double message[3];
+        double next[3];
+
+        rc=ct_gds_compact_read(
+            &r->gds_overlay,
+            &handles[i],
+            source,3u
+        );
+
+        if(rc)
+            return poison(r,rc);
+
+        rc=ct_gds_compact_read(
+            &r->gds_overlay,
+            &handles[i+1u],
+            old,3u
+        );
+
+        if(rc)
+            return poison(r,rc);
+
+        rc=ct_message(
+            &ctx,arcs[i],
+            vertices[i],
+            vertices[i+1u],
+            source,3u,message
+        );
+
+        if(rc)
+            return poison(r,rc);
+
+        /*
+         * A single incoming message uses the
+         * existing arithmetic-mean inbox rule.
+         */
+        for(uint32_t j=0;j<3u;j++){
+
+            double sum=0.0;
+            sum+=message[j];
+            next[j]=sum/1.0;
+        }
+
+        rc=ct_gds_compact_write(
+            &r->gds_overlay,
+            &handles[i+1u],
+            next,1u,3u
+        );
+
+        if(rc)
+            return poison(r,rc);
+
+        (void)old;
+    }
+
+    /*
+     * Reuse the established propagation mode
+     * and authoritative publication pathway.
+     */
+    r->mode=3u;
+
+    gsc_stats result={0};
+
+    result.rounds=length;
+    result.visits=length;
+    result.enrolled=unique;
+    result.arcs=length;
+
+    *out=result;
+
+    return 0;
+}
+
+static int ct_propagation_admission_apply(
+    void *owner,
+    const hecs_native_request *request
+){
+    ct_propagation_admission_context *ctx=owner;
+    ct_runtime *r=ctx->runtime;
+
+    if(request->operation!=HECS_NATIVE_PROPAGATION||
+       request->mode!=0u||
+       request->transaction!=0u){
+        ctx->result=CT_INVALID;
+        return 1;
+    }
+
+    eve_coordinate coordinate;
+
+    memcpy(
+        &coordinate,
+        &request->coordinate,
+        sizeof coordinate
+    );
+
+    uint64_t token=0;
+
+    int rc=ct_begin(r,&coordinate,&token);
+
+    if(rc){
+        ctx->result=rc;
+        return 1;
+    }
+
+
+    if(ctx->ordered){
+
+        rc=ct_execute_ordered_word(
+            r,token,
+            ctx->codes,ctx->count,
+            ctx->arcs,
+            ctx->limits,ctx->mode,
+            &ctx->stats
+        );
+
+    }else{
+
+        rc=ct_propagate_impl(
+        r,token,
+        ctx->codes,ctx->count,
+        ctx->arcs,ctx->count-1u,
+        &ctx->seed,1u,
+        ctx->limits,ctx->mode,
+        ctx->transformed,&ctx->stats
+    );
+    }
+
+
+    if(rc){
+        int aborted=ct_abort(r,token);
+
+        ctx->result=aborted?
+            poison(r,aborted):rc;
+
+        return 1;
+    }
+
+    ctx->token=token;
+    ctx->result=0;
+
+    return 0;
+}
+
+static int gm_owner_begin_word_impl(
+    ct_runtime *r,
+    const ct_governor_observation *authority,
+    const uint32_t *codes,
+    uint32_t count,
+    const uint32_t *arcs,
+    uint32_t arc_count,
+    uint32_t seed,
+    gsc_limits limits,
+    uint32_t mode,
+    uint32_t transformed,
+    uint32_t expected_op,
+    const eve_key *keys,
+    const eve_locator *locators,
+    uint32_t initial_sheet,
+    uint32_t ordered,
+    uint64_t *token_out,
+    gsc_stats *stats_out
+){
+    if(!r||!authority||!codes||!arcs||
+       !token_out||!stats_out||
+       count<2u||
+       count>GM_PROPAGATION_PANEL_CAP||
+       arc_count!=count-1u||
+       mode>1u||
+       transformed>1u||
+       expected_op>=6u||ordered>1u||
+       !keys||!locators||initial_sheet>=3u)
+        return CT_INVALID;
+
+    ct_governor_observation actual;
+
+    int rc=ct_governor_observe(r,&actual);
+
+    if(rc)return rc;
+
+    if(!ct_governor_observation_equal(
+        authority,&actual
+    ))
+        return CT_STALE;
+
+    if(actual.transaction||
+       actual.poisoned||
+       !actual.turn_open)
+        return CT_AUTHORITY;
+
+    if(actual.admission_revision>=UINT64_MAX-2u)
+        return CT_INVARIANT;
+
+    ct_propagation_admission_context ctx;
+
+    memset(&ctx,0,sizeof ctx);
+
+    ctx.runtime=r;
+    ctx.count=count;
+    ctx.seed=seed;
+    ctx.mode=mode;
+    ctx.transformed=transformed;
+    ctx.ordered=ordered;
+    ctx.limits=limits;
+
+    memcpy(
+        ctx.codes,codes,
+        count*sizeof ctx.codes[0]
+    );
+
+    memcpy(
+        ctx.arcs,arcs,
+        arc_count*sizeof ctx.arcs[0]
+    );
+
+    if(ctx.seed!=ctx.codes[0])
+        return CT_AUTHORITY;
+
+    for(uint32_t i=0;i<count;i++){
+        for(uint32_t j=0;j<i;j++){
+            if(!ordered&&(ctx.codes[i]==ctx.codes[j]))
+                return CT_AUTHORITY;
+        }
+    }
+
+    unsigned accumulated=0u;
+
+    for(uint32_t i=0;i<arc_count;i++){
+        gm_arc_view arc;
+
+        rc=gm_arc_observe(
+            r,&actual.coordinate,
+            ctx.arcs[i],&arc
+        );
+
+        if(rc)return rc;
+
+        uint32_t source_code=0;
+        uint32_t destination_code=0;
+
+        rc=gm_code_of(
+            r,&actual.coordinate,
+            arc.source,&source_code
+        );
+
+        if(rc)return rc;
+
+        rc=gm_code_of(
+            r,&actual.coordinate,
+            arc.destination,&destination_code
+        );
+
+        if(rc)return rc;
+
+        if(source_code!=ctx.codes[i]||
+           destination_code!=ctx.codes[i+1u])
+            return CT_AUTHORITY;
+
+        unsigned next=0u;
+
+        unsigned op=m0_known_arc_label(
+            ctx.arcs[i],
+            arc.source,
+            arc.destination
+        );
+
+        if(m0_then(accumulated,op,&next))
+            return CT_INVARIANT;
+
+        accumulated=next;
+    }
+
+    if(accumulated!=expected_op)
+        return CT_AUTHORITY;
+
+
+    {
+        /*
+         * The execution panel is already private.
+         * Copy one evidence binding at a time.
+         * Validate through the existing committed
+         * monodromy owner interface.
+         */
+        for(uint32_t i=0;i<ctx.count;i++){
+            eve_key key=keys[i];
+            eve_locator locator=locators[i];
+
+            m0_request local={
+                .abi=1u,
+                .profile=3u,
+                .code=ctx.codes[i],
+                .sheet=initial_sheet,
+                .length=0u,
+                .arcs=NULL
+            };
+
+            m0_view observed;
+
+            rc=gm_query_guard(
+                r,&actual.coordinate
+            );
+
+            if(rc)return rc;
+
+            rc=gm_owner_validate_evidence(
+                r,&actual.coordinate,
+                &locator,&key,
+                &local,&observed
+            );
+
+            if(rc)return rc;
+        }
+    }
+
+    hecs_native_request request;
+
+    memset(&request,0,sizeof request);
+
+    memcpy(
+        &request.coordinate,
+        &authority->coordinate,
+        sizeof request.coordinate
+    );
+
+    request.admission_revision=
+        authority->admission_revision;
+
+    request.transaction=
+        authority->transaction;
+
+    request.operation=HECS_NATIVE_PROPAGATION;
+    request.mode=0u;
+
+    hecs_funnel_status admission=
+        hecs_native_admit(
+            &r->admission,
+            &ctx,
+            ct_propagation_admission_sample,
+            ct_propagation_admission_apply,
+            &request
+        );
+
+    if(admission==HECS_FUNNEL_OK){
+        *token_out=ctx.token;
+        *stats_out=ctx.stats;
+        return 0;
+    }
+
+    if(ctx.result)
+        return ctx.result;
+
+    switch(admission){
+        case HECS_FUNNEL_STALE:
+            return CT_STALE;
+        case HECS_FUNNEL_EXHAUSTED:
+            return CT_INVARIANT;
+        case HECS_FUNNEL_OWNER_FAILED:
+            return CT_AUTHORITY;
+        default:
+            return CT_INVALID;
+    }
+}
+
+int gm_owner_begin_evidence_propagation(
+    ct_runtime *r,
+    const ct_governor_observation *authority,
+    const uint32_t *codes,
+    uint32_t count,
+    const uint32_t *arcs,
+    uint32_t arc_count,
+    uint32_t seed,
+    gsc_limits limits,
+    uint32_t mode,
+    uint32_t transformed,
+    uint32_t expected_op,
+    const eve_key *keys,
+    const eve_locator *locators,
+    uint32_t initial_sheet,
+    uint64_t *token_out,
+    gsc_stats *stats_out
+){
+    return gm_owner_begin_word_impl(
+        r,authority,
+        codes,count,
+        arcs,arc_count,
+        seed,limits,mode,
+        transformed,expected_op,
+        keys,locators,initial_sheet,
+        0u,
+        token_out,stats_out
+    );
+}
+
+int gm_owner_begin_ordered_word(
+    ct_runtime *r,
+    const ct_governor_observation *authority,
+    const uint32_t *codes,
+    uint32_t count,
+    const uint32_t *arcs,
+    uint32_t arc_count,
+    uint32_t seed,
+    gsc_limits limits,
+    uint32_t mode,
+    uint32_t transformed,
+    uint32_t expected_op,
+    const eve_key *keys,
+    const eve_locator *locators,
+    uint32_t initial_sheet,
+    uint64_t *token_out,
+    gsc_stats *stats_out
+){
+    if(transformed!=1u)return CT_INVALID;
+    return gm_owner_begin_word_impl(
+        r,authority,
+        codes,count,
+        arcs,arc_count,
+        seed,limits,mode,
+        transformed,expected_op,
+        keys,locators,initial_sheet,
+        1u,
+        token_out,stats_out
+    );
+}
+
+
+/* Diagnostic inspection only. No mapping or payload authority. */
+int ct_context_inspect(
+    const ct_runtime *r,
+    gdc_stats *out
+){
+    if(!r||!out||!r->context_directory)
+        return CT_INVALID;
+
+    if(r->failed)
+        return CT_POISONED;
+
+    if(r->token)
+        return CT_BUSY;
+
+    return gdc_inspect(r->context_directory,out);
+}
+
+
+
+typedef struct {
+    eve_coordinate coordinate;
+    gdc_mapping mapping;
+} ct_context_mapping;
+
+/*
+ * Resolve an address under the current serialized owner.
+ * The returned mapping is not a payload lease.
+ */
+int ct_context_resolve_mapping(
+    ct_runtime *r,
+    const eve_coordinate *expected,
+    uint32_t address,
+    ct_context_mapping *out)
+{
+    ct_context_mapping next = {0};
+    int rc;
+
+    if(!r || !expected || !out)
+        return CT_INVALID;
+
+    if(address >= GDC_CAPACITY)
+        return CT_INVALID;
+
+    rc = gm_query_guard(r,expected);
+    if(rc)
+        return rc;
+
+    rc = gdc_resolve_mapping(
+        r->context_directory,
+        address,
+        &next.mapping
+    );
+
+    if(rc)
+        return rc;
+
+    next.coordinate = *expected;
+    *out = next;
+    return 0;
+}
+
+/*
+ * Revalidate both owner coordinate and page generation.
+ * No storage access or implicit page allocation.
+ */
+int ct_context_validate_mapping(
+    ct_runtime *r,
+    const ct_context_mapping *mapping)
+{
+    int rc;
+
+    if(!r || !mapping)
+        return CT_INVALID;
+
+    rc = gm_query_guard(
+        r,&mapping->coordinate
+    );
+
+    if(rc)
+        return rc;
+
+    return gdc_validate_mapping(
+        r->context_directory,
+        &mapping->mapping
+    );
 }
