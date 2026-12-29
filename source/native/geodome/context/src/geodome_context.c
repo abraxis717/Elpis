@@ -63,9 +63,9 @@ gdc_status gdc_metadata_plan(
     roots = (pages + LEAF_SIZE - 1u)
             / LEAF_SIZE;
 
-    if ((size_t)roots >
+    if (sizeof(gdc_leaf *) >
         (SIZE_MAX - sizeof(gdc_directory))
-        / sizeof(gdc_leaf *))
+        / (size_t)roots)
         return GDC_LIMIT;
 
     bytes = sizeof(gdc_directory) +

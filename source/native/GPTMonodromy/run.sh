@@ -13,7 +13,7 @@ cp -R "$repo/source" "$out/source"
 n=$out/source/native
 r=$n/runtime
 export CC=${CC:-clang}
-flags=(-std=c11 -O2 -Wall -Wextra -Wpedantic -Werror -fno-fast-math -ffp-contract=off -fvisibility=hidden -fPIC -fstack-usage -I"$r" -I"$n/geodome/src" -I"$n/GPTMonodromy/include")
+flags=(-std=c11 -O2 -Wall -Wextra -Wpedantic -Werror -fno-fast-math -ffp-contract=off -fvisibility=hidden -fPIC -fstack-usage -I"$r" -I"$n/geodome/src" -I"$n/GPTMonodromy/include" -I"$n/GPTMonodromy/integration")
 while read -r d; do flags+=("-I$d" "-I$d/elpis"); done < <(find "$n" -name include -type d)
 { uname -sm; if [ -r /proc/cpuinfo ]; then grep -m1 'model name' /proc/cpuinfo || true; elif [ "$(uname -s)" = Darwin ]; then sysctl -n machdep.cpu.brand_string 2>/dev/null || uname -m; fi; "$CC" --version; rustc -V; cargo -V; } >host.log
 cat > stackcc <<'SH'
@@ -44,7 +44,7 @@ for profile in debug release; do
     grep -q 'M0_OWNER=PASS' "$profile.log"
     grep -q 'M2B_CONTROLS=PASS' "$profile.log"
     grep -q NANOGPT_OWNER_INFERENCE=PASS "$profile.log"
-    grep -q '15 passed; 0 failed' "$profile.log"
+    grep -q '46 passed; 0 failed' "$profile.log"
     grep -E 'OWNER_NS|M0 |M0_OWNER|test result:' "$profile.log"
 done
 source "$m/tests/check.sh"

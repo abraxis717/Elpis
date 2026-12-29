@@ -5,7 +5,7 @@
     "historical_mission_sha256": "4ebd46c2cc2d3727186adf51b0d68f6f27e2f1864a56bdc92e3b9d771b683a41",
     "legacy_commit": "f8f53a55cc935c9a61e902fc7e2c5130ca9b68a0",
     "parent_result_sha256": "128ebba2be5b169db171517a5208a623ecf01c00de08a283bb88191b03ad2a27",
-    "source_manifest_sha256": "d7501671b09f9e2721e79b4ec0d7ebe4ed147e735f4423976365f058bfc28552"
+    "source_manifest_sha256": "d45a683a4913fa5ba0952c11fdb1d77e0b65bf437a40cc4e390d9dc44ab4c5de"
   },
   "build": {
     "build_entry": "build.sh",
