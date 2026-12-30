@@ -259,6 +259,61 @@ gd_status gde_arc_id(
     return GD_OK;
 }
 
+
+gd_status gde_adjacency(
+    const gde_index *g,
+    uint32_t source,
+    uint32_t neighbors[6],
+    uint32_t arcs[6],
+    uint32_t *count)
+{
+    if (!g || !neighbors || !arcs || !count ||
+        neighbors==arcs || source>=GD_VERTICES)
+        return GD_RANGE;
+
+    uint32_t vertices[6],next[6],degree;
+
+    if (gdq_neighbors(source,vertices,&degree)!=GD_OK ||
+        degree<5u || degree>6u)
+        return GD_INVARIANT;
+
+    uint32_t forward_rank=prefix(g,source);
+    uint32_t forward_count=0;
+
+    for (uint32_t i=0;i<degree;++i) {
+        uint32_t v=vertices[i];
+
+        if (v>=GD_VERTICES || v==source)
+            return GD_INVARIANT;
+
+        if (v>source) {
+            if (forward_rank>=GD_EDGES)
+                return GD_INVARIANT;
+
+            next[i]=2u*forward_rank++;
+            ++forward_count;
+        } else {
+            gd_status rc=gde_arc_id(
+                g,source,v,&next[i]);
+
+            if (rc!=GD_OK)
+                return rc;
+        }
+    }
+
+    if (forward_count!=count_get(g,source))
+        return GD_INVARIANT;
+
+    for (uint32_t i=0;i<degree;++i) {
+        neighbors[i]=vertices[i];
+        arcs[i]=next[i];
+    }
+
+    *count=degree;
+
+    return GD_OK;
+}
+
 gd_status gde_arc_endpoints(
     const gde_index *g,
     uint32_t arc,

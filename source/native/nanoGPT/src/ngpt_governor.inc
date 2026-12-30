@@ -531,6 +531,9 @@ int ngpt_governor_intervention(
  * Candidate eligibility is not execution authority.
  * Identity supplies the abstention baseline.
  */
+extern int gm_owner_charge_selector_predictions(
+    const ct_runtime *,uint32_t);
+
 int ngpt_governor_select_intervention(
     const ct_runtime *r,
     const eve_coordinate *snapshot,
@@ -599,6 +602,24 @@ int ngpt_governor_select_intervention(
     if(memcmp(row,observed.row,sizeof(row)))
         return CT_INVARIANT;
 
+
+    /*
+     * Reserve one immediate prediction per eligible op
+     * and one prospective prediction per nonidentity op.
+     */
+    uint32_t eligible_count=0;
+
+    for(uint32_t op=0;op<6u;++op){
+        if(eligible_mask&(1u<<op))
+            ++eligible_count;
+    }
+
+    rc=gm_owner_charge_selector_predictions(
+        r,2u*eligible_count-1u
+    );
+
+    if(rc)return rc;
+
     ngpt_intervention_selection next;
 
     memset(&next,0,sizeof(next));
@@ -606,6 +627,7 @@ int ngpt_governor_select_intervention(
     next.eligible_mask=eligible_mask;
 
     gmi_prediction baseline={0};
+    double best_prospective=0.0;
 
     for(uint32_t op=0;op<6;++op){
         if(!(eligible_mask&(1u<<op)))
@@ -627,11 +649,39 @@ int ngpt_governor_select_intervention(
             next.baseline_energy=candidate.energy;
             next.selected_energy=candidate.energy;
             next.prediction=candidate;
-        }else if(candidate.energy<
-                 next.selected_energy){
-            next.selected_op=op;
-            next.selected_energy=candidate.energy;
-            next.prediction=candidate;
+        }else{
+            if(!gmi_row_nonexpanding(
+                row,candidate.prediction))
+                continue;
+
+            if(!(baseline.energy-candidate.energy>
+                 min_improvement))
+                continue;
+
+            double prospective;
+
+            rc=gmi_prospective_energy(
+                slow,&candidate,&prospective
+            );
+
+            /*
+             * A nonfinite prospective row is not an
+             * admissible refinement.
+             */
+            if(rc==GMI_NONFINITE)continue;
+            if(rc!=GMI_OK)return CT_INVARIANT;
+
+            if(!(baseline.energy-prospective>
+                 min_improvement))
+                continue;
+
+            if(next.selected_op==0 ||
+               prospective<best_prospective){
+                best_prospective=prospective;
+                next.selected_op=op;
+                next.selected_energy=candidate.energy;
+                next.prediction=candidate;
+            }
         }
     }
 

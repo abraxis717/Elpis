@@ -188,7 +188,7 @@ def model(rows,history_sha,amendment_sha,build_sha):
  for p in sorted(rows):groups.setdefault(component(p),[]).append(p)
  return {'schema':'elpis.successor.system.v1','identity':{'name':'Elpis native cognitive substrate','profile':'SUCCESSOR_PUBLIC_SOURCE_CANDIDATE','publication':'SOURCE_EXPORT_AUTHORIZED','legacy_abi_v8':'SEALED_CR6_COMPATIBILITY_ONLY','model_wire_abi':1,'operator_wire_abi':1},'authority':{'legacy_commit':BASE,'parent_result_sha256':PARENT_RESULT,'source_manifest_sha256':PARENT_MANIFEST,'historical_mission_sha256':history_sha,'amendment_sha256':amendment_sha,'build_declaration_sha256':build_sha},'mission':{'division':ROLES,'neural_dataflow':'independent frozen model inference; optional asynchronous proposals and reads','native_dataflow':'guarded pipe capabilities -> serialized dispatcher -> metered native transaction -> ECS_C evidence and Geodome/CGC state','amendment_3':'PRESERVED','amendment_4':'OPERATIVE_SUCCESSOR_DEV_PROFILE','legacy_profile':'PRESERVED_SEALED_CR6'},'invariants':INVARIANTS,'geodome_addressability':G0_ADDRESSABILITY,'gptmonodromy':{'native_owner_observation':'SUPPORTED_DARWIN_RELEASE','production_archive_objects':21,'mathematical_kernel':'CONSERVED_M1','training_required_for_observation':False,'operational_word_selection':False, 'typed_word_observation':True, 'typed_adjacent_destination':True, 'resident_neighborhood_discovery':True, 'bounded_prefix_paging':True, 'geometric_coverage_arms':13, 'curvature_anchor_count':12, 'darwin_release_owner_tests':17, 'antipodal_pairing_qualified':True, 'geodesic_attention_qualified':False, 'intrinsic_anchor_routing_qualified': True, 'intrinsic_anchor_owner_targeted_qualified': True, 'intrinsic_anchor_axes': 6, 'intrinsic_anchor_vertices': 12, 'intrinsic_descriptor_bytes': 6, 'intrinsic_descriptor_unique_vertices': 144002, 'intrinsic_anchor_shortest_step_cases': 1728012, 'intrinsic_anchor_persistent_distance_bytes': 0, 'intrinsic_anchor_full_owner_regression': False,'effectful_operation_admission':False,'full_linux_owner_qualification':'PENDING','public_wire_extension':False},'limits':LIMITS,'claims':CLAIMS,'build':{'source_files':91,'native_translation_units':23,'native_dependency_files':69,'rust_compile_inputs':15,'native_archives':ARCHIVES,'native_archive_hash_scope':'HISTORICAL_REFERENCE','legacy_root_graph':False,'elpis_dso_dependencies':0,'build_entry':'build.sh','source_root':'source','components':groups},'interfaces':{'model':['INSPECT','LOOKUP','READ_ROW','PROPOSE_ADAPT'],'operator':['STATUS','REVIEW','APPROVE','REJECT'],'operator_enrollment_wire':False,'private_rust_api':'DEV_ONLY','production_genesis':'EMPTY','observed_model_disconnect':'CANCEL_PENDING_RETAIN_COMMITTED','observed_operator_disconnect':'CANCEL_PENDING_READ_ONLY_SURVIVAL'},'publication':{'allowlist':sorted(META|set(EXTRA)|{'source/'+p for p in rows}),'unlicensed_crates':[],'public_baseline':'ba7cf4aaca6c52cc1d8f29cc5d4cdbe106f38a63','owner_authorization':True,'first_party_license_authorization':'APACHE_2_0_WITHIN_OWNER_RIGHTS','publication_authorization':True,'provenance_clearance':'OWNER_APPROVED_WITHIN_RIGHTS','source_deletion_authorized':False}}
 # Qualified successor source manifest. Historical parent identity remains immutable.
-SUCCESSOR_MANIFEST='d45a683a4913fa5ba0952c11fdb1d77e0b65bf437a40cc4e390d9dc44ab4c5de'
+SUCCESSOR_MANIFEST='4c2167c2b399db9f01ab1d99cb00809b8dc78a4791942afe2c66184a1e49271e'
 
 def validate(root,expected_manifest=SUCCESSOR_MANIFEST,expected_history=HISTORY_SHA):
  assert root.is_dir() and not root.is_symlink(); b=(root/'source.sha256').read_bytes();assert sha(b)==expected_manifest
@@ -214,6 +214,71 @@ _foundation_readme=readme
 
 def readme(d):
  return _foundation_readme(d)+'\n## GPTMonodromy foundation\n\nSee [native foundational operational substrate](docs/GPTMONODROMY_FOUNDATION.md) for implemented capabilities, ownership contracts and successor development.\n'
+
+
+
+# GPTMONODROMY_CONTEXT_GOVERNOR_R0
+# Qualified Darwin development candidate; Linux CI required.
+EXTRA.update({'source/native/GPTMonodromy/run.sh': '74a13d1d43dd1021846594437c600195388c4cda05576c7d84bd5247add89dcf', 'docs/GPTMONODROMY_CONTEXT_GOVERNOR.md': '51c212d40ede7136ea858888c77d4f3717fd427ccfb9b07c892b69149cd53750'})
+
+G0_ADDRESSABILITY.update({
+    'payload_lease_qualification': True,
+    'qualification': 'DARWIN_FULL_CAPACITY_OWNER_QUALIFIED',
+    'hosted_ci': 'REQUIRED',
+    'full_directory_metadata_bytes_darwin_x86_64': 320480,
+    'combined_metadata_bytes_darwin_x86_64': 1040840,
+})
+
+_context_predecessor_model = model
+
+def model(rows,history_sha,amendment_sha,build_sha):
+    d = _context_predecessor_model(
+        rows,history_sha,amendment_sha,build_sha
+    )
+
+    d['gptmonodromy'].update({
+        'production_archive_objects': 23,
+        'operational_word_selection': True,
+        'effectful_operation_admission': True,
+        'darwin_release_owner_tests': 59,
+        'intrinsic_anchor_full_owner_regression': True,
+        'full_linux_owner_qualification': 'PENDING',
+        'bounded_context_backing': True,
+        'bounded_traversal_continuation_slots': 1,
+        'bounded_refinement_session_slots': 1,
+        'refinement_attempt_limit': 8,
+        'explicit_commit_abort_authority': True,
+        'deterministic_untrained_governor': True,
+        'native_search_differential_cases': 10571,
+        'fuel_callbacks_compared': 5250436,
+        'native_owner_measured_invocations': 10210,
+        'native_owner_measured_boundaries': 11,
+        'native_owner_measured_allocator_calls': 0,
+        'native_asan_ubsan_integrated_tests': 59,
+        'dense_sparse_canonical_identity': True,
+        'latency_acceptance': 'PARTIAL',
+        'discovery_p50_ns': 35828,
+        'complete_cycle_p50_ns': 49602,
+        'complete_cycle_p99_ns': 104216,
+        'public_wire_extension': False,
+    })
+
+    d['build']['source_files'] = len(rows)
+
+    return d
+
+_context_predecessor_readme = readme
+
+def readme(d):
+    return (
+        _context_predecessor_readme(d)
+        + '\n## Bounded context and deterministic governor\n\n'
+        + 'See [context and governor qualification]'
+          '(docs/GPTMONODROMY_CONTEXT_GOVERNOR.md). '
+        + 'Darwin functional and measured resource arms passed. '
+        + 'Successor Linux CI and full latency acceptance remain outstanding.\n'
+    )
+
 
 if __name__=='__main__':
  validate(pathlib.Path(sys.argv[1]));print('SUCCESSOR_BOUNDARY=PASS')

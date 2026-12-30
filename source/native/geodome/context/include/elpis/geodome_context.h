@@ -156,6 +156,84 @@ gdc_status gdc_validate_mapping(
     const gdc_directory *d,
     const gdc_mapping *mapping);
 
+
+/*
+ * Owned physical backing. All operations require
+ * external owner serialization.
+ *
+ * peak_extra_limit bounds additional requested heap
+ * bytes, without credit for future reclamation.
+ *
+ * No physical pointer is returned.
+ */
+gdc_status gdc_owned_publish(
+    gdc_directory *d,
+    uint32_t page,
+    const void *bytes,
+    size_t length,
+    uint64_t expected_revision,
+    size_t peak_extra_limit);
+
+gdc_status gdc_owned_copy(
+    const gdc_directory *d,
+    const gdc_mapping *mapping,
+    void *out,
+    size_t length);
+
+gdc_status gdc_owned_usage(
+    const gdc_directory *d,
+    size_t *out);
+
+gdc_status gdc_owned_prepare_cost(
+    const gdc_directory *d,
+    uint32_t page,
+    size_t *out);
+
+
+
+/*
+ * Atomic owned backing transaction.
+ *
+ * Changes must be strictly ordered by page.
+ * PUBLISH requires exactly one logical page of input.
+ * RETIRE requires NULL input and zero length.
+ *
+ * Preparation cost includes temporary transaction storage,
+ * new leaf/sidecar metadata and all replacement payloads.
+ * No future reclamation credit is granted.
+ */
+
+#define GDC_OWNED_PUBLISH 1u
+#define GDC_OWNED_RETIRE  2u
+
+typedef struct {
+    uint32_t page;
+    uint32_t operation;
+    const void *bytes;
+    size_t length;
+} gdc_owned_change;
+
+typedef struct {
+    size_t peak_extra_bytes;
+    size_t metadata_extra_bytes;
+    size_t payload_prepare_bytes;
+    size_t workspace_bytes;
+} gdc_owned_batch_cost;
+
+gdc_status gdc_owned_batch_plan(
+    const gdc_directory *d,
+    const gdc_owned_change *changes,
+    size_t count,
+    uint64_t expected_revision,
+    gdc_owned_batch_cost *out);
+
+gdc_status gdc_owned_apply(
+    gdc_directory *d,
+    const gdc_owned_change *changes,
+    size_t count,
+    uint64_t expected_revision,
+    size_t peak_extra_limit);
+
 #ifdef __cplusplus
 }
 #endif

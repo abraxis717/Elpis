@@ -2,6 +2,7 @@
 
 #include "elpis/geodome_context.h"
 #include <stdlib.h>
+#include <string.h>
 
 #define LEAF_BITS 8u
 #define LEAF_SIZE (1u << LEAF_BITS)
@@ -13,14 +14,20 @@ typedef struct {
     uint64_t generation;
 } gdc_descriptor;
 
+_Static_assert(sizeof(gdc_descriptor)==24,
+               "compact directory descriptor required");
+
 typedef struct {
     uint32_t occupied;
+    uint32_t owned_count;
+    unsigned char **owned;
     gdc_descriptor page[LEAF_SIZE];
 } gdc_leaf;
 
 struct gdc_directory {
     uint64_t revision;
     size_t metadata;
+    size_t owned_payload;
     uint32_t page_bytes;
     uint32_t pages;
     uint32_t roots;
@@ -120,13 +127,24 @@ gdc_status gdc_create(uint32_t page_bytes,
 
 void gdc_destroy(gdc_directory *d)
 {
+
     uint32_t i;
 
     if (!d)
         return;
 
-    for (i = 0; i < d->roots; ++i)
-        free(d->root[i]);
+    for (i = 0; i < d->roots; ++i) {
+        gdc_leaf *leaf = d->root[i];
+        uint32_t j;
+        if (!leaf)
+            continue;
+        if(leaf->owned){
+            for(j=0;j<LEAF_SIZE;++j)
+                free(leaf->owned[j]);
+            free(leaf->owned);
+        }
+        free(leaf);
+    }
 
     free(d->root);
     free(d);
@@ -149,6 +167,31 @@ gdc_status gdc_inspect(const gdc_directory *d,
 
     *out = next;
     return GDC_OK;
+}
+
+
+#define GDC_OWNED_SIDECAR_BYTES \
+    (LEAF_SIZE * sizeof(unsigned char *))
+
+static void gdc_retire_owned(
+    gdc_directory *d,gdc_leaf *leaf,uint32_t page)
+{
+    uint32_t lo=page & LEAF_MASK;
+
+    if(!leaf->owned||!leaf->owned[lo])
+        return;
+
+    free(leaf->owned[lo]);
+    leaf->owned[lo]=NULL;
+    d->owned_payload-=page_length(d,page);
+
+    --leaf->owned_count;
+
+    if(!leaf->owned_count){
+        free(leaf->owned);
+        leaf->owned=NULL;
+        d->metadata-=GDC_OWNED_SIDECAR_BYTES;
+    }
 }
 
 gdc_status gdc_publish(gdc_directory *d,
@@ -199,6 +242,7 @@ gdc_status gdc_publish(gdc_directory *d,
         ++d->resident;
     }
 
+    gdc_retire_owned(d,leaf,page);
     entry->region = region;
     entry->offset = offset;
     entry->generation = d->revision + 1u;
@@ -230,6 +274,7 @@ gdc_status gdc_remove(gdc_directory *d,
     if (!leaf || !leaf->page[lo].region)
         return GDC_ABSENT;
 
+    gdc_retire_owned(d,leaf,page);
     leaf->page[lo].region = 0;
     leaf->page[lo].offset = 0;
     leaf->page[lo].generation = 0;
@@ -300,6 +345,7 @@ gdc_status gdc_apply(
     size_t count,
     uint64_t expected_revision)
 {
+
     gdc_leaf **pending = NULL;
     size_t needed = 0;
     uint32_t last_missing = UINT32_MAX;
@@ -341,6 +387,9 @@ gdc_status gdc_apply(
         hi = c->page >> LEAF_BITS;
         lo = c->page & LEAF_MASK;
         leaf = d->root[hi];
+
+        if (leaf && leaf->owned && leaf->owned[lo])
+            return GDC_LIMIT;
 
         if (!c->region) {
             if (c->offset)
@@ -532,4 +581,554 @@ gdc_status gdc_validate_mapping(
         return GDC_STALE;
 
     return GDC_OK;
+}
+
+
+/* Owner-controlled sparse physical context backing. */
+
+gdc_status gdc_owned_prepare_cost(
+    const gdc_directory *d,
+    uint32_t page,
+    size_t *out)
+{
+
+    const gdc_leaf *leaf;
+    size_t metadata=0,payload;
+
+    if(!d||!out||page>=d->pages)
+        return GDC_RANGE;
+
+    leaf=d->root[page>>LEAF_BITS];
+    payload=page_length(d,page);
+
+    if(!leaf)
+        metadata=sizeof(gdc_leaf);
+
+    if(!leaf||!leaf->owned){
+        if(GDC_OWNED_SIDECAR_BYTES>SIZE_MAX-metadata)
+            return GDC_LIMIT;
+        metadata+=GDC_OWNED_SIDECAR_BYTES;
+    }
+
+    if(d->metadata>GDC_DIRECTORY_LIMIT)
+        return GDC_LIMIT;
+
+    if(metadata>GDC_DIRECTORY_LIMIT-d->metadata)
+        return GDC_LIMIT;
+
+    if(payload>SIZE_MAX-metadata)
+        return GDC_LIMIT;
+
+    *out=metadata+payload;
+    return GDC_OK;
+
+}
+
+gdc_status gdc_owned_publish(
+    gdc_directory *d,
+    uint32_t page,
+    const void *bytes,
+    size_t length,
+    uint64_t expected_revision,
+    size_t peak_extra_limit)
+{
+
+    uint32_t hi,lo;
+    size_t cost;
+    gdc_status rc;
+    gdc_leaf *leaf,*new_leaf=NULL;
+    unsigned char **new_sidecar=NULL;
+    unsigned char *prepared=NULL,*old=NULL;
+    gdc_descriptor *entry;
+
+    if(!d||!bytes||page>=d->pages)
+        return GDC_RANGE;
+
+    if(length!=page_length(d,page))
+        return GDC_RANGE;
+
+    if(expected_revision!=d->revision)
+        return GDC_STALE;
+
+    if(d->revision==UINT64_MAX)
+        return GDC_EXHAUSTED;
+
+    rc=gdc_owned_prepare_cost(d,page,&cost);
+    if(rc!=GDC_OK)
+        return rc;
+
+    if(cost>peak_extra_limit)
+        return GDC_LIMIT;
+
+    hi=page>>LEAF_BITS;
+    lo=page&LEAF_MASK;
+    leaf=d->root[hi];
+
+    if(!leaf){
+        new_leaf=calloc(1,sizeof(*new_leaf));
+        if(!new_leaf)
+            goto allocation_failure;
+        leaf=new_leaf;
+    }
+
+    if(!leaf->owned){
+        new_sidecar=calloc(
+            LEAF_SIZE,sizeof(*new_sidecar)
+        );
+        if(!new_sidecar)
+            goto allocation_failure;
+    }
+
+    prepared=malloc(length);
+    if(!prepared)
+        goto allocation_failure;
+
+    memcpy(prepared,bytes,length);
+
+    /* Publication: no remaining fallible operations. */
+
+    if(new_leaf){
+        d->root[hi]=new_leaf;
+        d->metadata+=sizeof(*new_leaf);
+        ++d->leaves;
+    }
+
+    if(new_sidecar){
+        leaf->owned=new_sidecar;
+        d->metadata+=GDC_OWNED_SIDECAR_BYTES;
+    }
+
+    entry=&leaf->page[lo];
+    old=leaf->owned[lo];
+
+    if(!entry->region){
+        ++leaf->occupied;
+        ++d->resident;
+    }
+
+    if(!old){
+        ++leaf->owned_count;
+        d->owned_payload+=length;
+    }
+
+    leaf->owned[lo]=prepared;
+
+    entry->region=(uint64_t)page+1u;
+    entry->offset=0;
+    entry->generation=d->revision+1u;
+
+    ++d->revision;
+
+    free(old);
+    return GDC_OK;
+
+allocation_failure:
+    free(prepared);
+    free(new_sidecar);
+    free(new_leaf);
+    return GDC_ALLOC;
+
+}
+
+gdc_status gdc_owned_copy(
+    const gdc_directory *d,
+    const gdc_mapping *mapping,
+    void *out,
+    size_t length)
+{
+
+    uint32_t page,within;
+    const gdc_leaf *leaf;
+    gdc_status rc;
+
+    if(!d||!mapping||!out||!length)
+        return GDC_RANGE;
+
+    rc=gdc_validate_mapping(d,mapping);
+    if(rc!=GDC_OK)
+        return rc;
+
+    if(length>mapping->available)
+        return GDC_RANGE;
+
+    page=mapping->address/d->page_bytes;
+    within=mapping->address%d->page_bytes;
+
+    leaf=d->root[page>>LEAF_BITS];
+
+    if(!leaf||!leaf->owned||
+       !leaf->owned[page&LEAF_MASK])
+        return GDC_ABSENT;
+
+    if(length>page_length(d,page)-within)
+        return GDC_RANGE;
+
+    memcpy(
+        out,
+        leaf->owned[page&LEAF_MASK]+within,
+        length
+    );
+
+    return GDC_OK;
+
+}
+
+gdc_status gdc_owned_usage(
+    const gdc_directory *d,
+    size_t *out)
+{
+    if (!d || !out)
+        return GDC_RANGE;
+
+    *out = d->owned_payload;
+    return GDC_OK;
+}
+
+
+/* M2I4: bounded, sparse owned backing transaction. */
+
+typedef struct {
+    unsigned char *payload;
+} gdc_owned_batch_item;
+
+typedef struct {
+    uint32_t root;
+    gdc_leaf *new_leaf;
+    unsigned char **new_sidecar;
+} gdc_owned_batch_root;
+
+static int gdc_owned_add_size(size_t *value,size_t extra)
+{
+    if(extra>SIZE_MAX-*value)
+        return 0;
+
+    *value+=extra;
+    return 1;
+}
+
+gdc_status gdc_owned_batch_plan(
+    const gdc_directory *d,
+    const gdc_owned_change *changes,
+    size_t count,
+    uint64_t expected_revision,
+    gdc_owned_batch_cost *out)
+{
+    gdc_owned_batch_cost plan={0};
+    uint32_t previous_page=0;
+    uint32_t previous_publish_root=UINT32_MAX;
+    size_t root_count=0;
+
+    if(!d || !out || (count && !changes))
+        return GDC_RANGE;
+
+    if(count>GDC_BATCH_MAX)
+        return GDC_LIMIT;
+
+    if(expected_revision!=d->revision)
+        return GDC_STALE;
+
+    if(!count){
+        *out=plan;
+        return GDC_OK;
+    }
+
+    if(d->revision==UINT64_MAX)
+        return GDC_EXHAUSTED;
+
+    for(size_t i=0;i<count;++i){
+        const gdc_owned_change *change=&changes[i];
+        uint32_t hi,lo;
+        const gdc_leaf *leaf;
+
+        if(change->page>=d->pages)
+            return GDC_RANGE;
+
+        if(i && change->page<=previous_page)
+            return GDC_RANGE;
+
+        previous_page=change->page;
+
+        hi=change->page/LEAF_SIZE;
+        lo=change->page%LEAF_SIZE;
+
+        leaf=d->root[hi];
+
+        if(change->operation==GDC_OWNED_RETIRE){
+            if(change->bytes || change->length)
+                return GDC_RANGE;
+
+            if(!leaf || !leaf->owned || !leaf->owned[lo])
+                return GDC_ABSENT;
+
+            continue;
+        }
+
+        if(change->operation!=GDC_OWNED_PUBLISH)
+            return GDC_RANGE;
+
+        if(!change->bytes ||
+           change->length!=page_length(d,change->page))
+            return GDC_RANGE;
+
+        if(!gdc_owned_add_size(
+            &plan.payload_prepare_bytes,change->length))
+            return GDC_LIMIT;
+
+        if(hi!=previous_publish_root){
+            previous_publish_root=hi;
+            ++root_count;
+
+            if(!leaf &&
+               !gdc_owned_add_size(
+                   &plan.metadata_extra_bytes,sizeof(gdc_leaf)))
+                return GDC_LIMIT;
+
+            if((!leaf || !leaf->owned) &&
+               !gdc_owned_add_size(
+                   &plan.metadata_extra_bytes,
+                   GDC_OWNED_SIDECAR_BYTES))
+                return GDC_LIMIT;
+        }
+    }
+
+    if(d->metadata>GDC_DIRECTORY_LIMIT ||
+       plan.metadata_extra_bytes>
+           GDC_DIRECTORY_LIMIT-d->metadata)
+        return GDC_LIMIT;
+
+    if(count>SIZE_MAX/sizeof(gdc_owned_batch_item) ||
+       root_count>SIZE_MAX/sizeof(gdc_owned_batch_root))
+        return GDC_LIMIT;
+
+    plan.workspace_bytes=count*sizeof(gdc_owned_batch_item);
+
+    if(!gdc_owned_add_size(
+        &plan.workspace_bytes,
+        root_count*sizeof(gdc_owned_batch_root)))
+        return GDC_LIMIT;
+
+    plan.peak_extra_bytes=plan.workspace_bytes;
+
+    if(!gdc_owned_add_size(
+        &plan.peak_extra_bytes,plan.metadata_extra_bytes) ||
+       !gdc_owned_add_size(
+        &plan.peak_extra_bytes,plan.payload_prepare_bytes))
+        return GDC_LIMIT;
+
+    *out=plan;
+    return GDC_OK;
+}
+
+gdc_status gdc_owned_apply(
+    gdc_directory *d,
+    const gdc_owned_change *changes,
+    size_t count,
+    uint64_t expected_revision,
+    size_t peak_extra_limit)
+{
+    gdc_owned_batch_cost plan;
+    gdc_owned_batch_item *items=NULL;
+    gdc_owned_batch_root *roots=NULL;
+    size_t root_capacity,root_count=0;
+    uint32_t previous_root=UINT32_MAX;
+    gdc_status rc;
+
+    rc=gdc_owned_batch_plan(
+        d,changes,count,expected_revision,&plan);
+
+    if(rc!=GDC_OK)
+        return rc;
+
+    if(!count)
+        return GDC_OK;
+
+    if(plan.peak_extra_bytes>peak_extra_limit)
+        return GDC_LIMIT;
+
+    root_capacity=
+        (plan.workspace_bytes-
+         count*sizeof(gdc_owned_batch_item))/
+        sizeof(gdc_owned_batch_root);
+
+    /*
+     * Everything below remains private until every
+     * preparation allocation has succeeded.
+     */
+
+    items=calloc(count,sizeof(*items));
+
+    if(!items)
+        return GDC_ALLOC;
+
+    if(root_capacity){
+        roots=calloc(root_capacity,sizeof(*roots));
+
+        if(!roots)
+            goto allocation_failure;
+    }
+
+    for(size_t i=0;i<count;++i){
+        const gdc_owned_change *change=&changes[i];
+        uint32_t hi;
+        gdc_leaf *leaf;
+
+        if(change->operation!=GDC_OWNED_PUBLISH)
+            continue;
+
+        hi=change->page/LEAF_SIZE;
+        leaf=d->root[hi];
+
+        if(hi!=previous_root){
+            gdc_owned_batch_root *prepared;
+
+            previous_root=hi;
+            prepared=&roots[root_count++];
+            prepared->root=hi;
+
+            if(!leaf){
+                prepared->new_leaf=calloc(1,sizeof(gdc_leaf));
+
+                if(!prepared->new_leaf)
+                    goto allocation_failure;
+            }
+
+            if(!leaf || !leaf->owned){
+                prepared->new_sidecar=
+                    calloc(LEAF_SIZE,sizeof(unsigned char *));
+
+                if(!prepared->new_sidecar)
+                    goto allocation_failure;
+            }
+        }
+
+        items[i].payload=malloc(change->length);
+
+        if(!items[i].payload)
+            goto allocation_failure;
+
+        memcpy(items[i].payload,change->bytes,change->length);
+    }
+
+    /*
+     * Commit boundary.
+     *
+     * Caller serialization is mandatory.
+     * No fallible allocation or external callback follows.
+     */
+
+    for(size_t i=0;i<root_count;++i){
+        gdc_owned_batch_root *prepared=&roots[i];
+        gdc_leaf *leaf=d->root[prepared->root];
+
+        if(prepared->new_leaf){
+            leaf=prepared->new_leaf;
+            d->root[prepared->root]=leaf;
+            prepared->new_leaf=NULL;
+
+            d->metadata+=sizeof(gdc_leaf);
+            ++d->leaves;
+        }
+
+        if(prepared->new_sidecar){
+            leaf->owned=prepared->new_sidecar;
+            prepared->new_sidecar=NULL;
+
+            d->metadata+=GDC_OWNED_SIDECAR_BYTES;
+        }
+    }
+
+    /*
+     * Publish before retiring so that a mixed batch cannot
+     * prematurely reclaim a leaf or sidecar needed by
+     * another operation in the same transaction.
+     */
+
+    for(size_t i=0;i<count;++i){
+        const gdc_owned_change *change=&changes[i];
+        uint32_t hi,lo;
+        gdc_leaf *leaf;
+        gdc_descriptor *entry;
+        unsigned char *old;
+
+        if(change->operation!=GDC_OWNED_PUBLISH)
+            continue;
+
+        hi=change->page/LEAF_SIZE;
+        lo=change->page%LEAF_SIZE;
+
+        leaf=d->root[hi];
+        entry=&leaf->page[lo];
+
+        old=leaf->owned[lo];
+
+        if(!entry->region){
+            ++leaf->occupied;
+            ++d->resident;
+        }
+
+        if(!old){
+            ++leaf->owned_count;
+            d->owned_payload+=change->length;
+        }
+
+        leaf->owned[lo]=items[i].payload;
+        items[i].payload=NULL;
+
+        entry->region=(uint64_t)change->page+1u;
+        entry->offset=0;
+        entry->generation=d->revision+1u;
+
+        free(old);
+    }
+
+    for(size_t i=0;i<count;++i){
+        const gdc_owned_change *change=&changes[i];
+        uint32_t hi,lo;
+        gdc_leaf *leaf;
+
+        if(change->operation!=GDC_OWNED_RETIRE)
+            continue;
+
+        hi=change->page/LEAF_SIZE;
+        lo=change->page%LEAF_SIZE;
+
+        leaf=d->root[hi];
+
+        gdc_retire_owned(d,leaf,change->page);
+
+        memset(&leaf->page[lo],0,sizeof(leaf->page[lo]));
+
+        --leaf->occupied;
+        --d->resident;
+
+        if(!leaf->occupied){
+            free(leaf);
+            d->root[hi]=NULL;
+
+            d->metadata-=sizeof(gdc_leaf);
+            --d->leaves;
+        }
+    }
+
+    ++d->revision;
+
+    free(roots);
+    free(items);
+
+    return GDC_OK;
+
+allocation_failure:
+
+    for(size_t i=0;i<count;++i)
+        free(items[i].payload);
+
+    for(size_t i=0;i<root_count;++i){
+        free(roots[i].new_sidecar);
+        free(roots[i].new_leaf);
+    }
+
+    free(roots);
+    free(items);
+
+    return GDC_ALLOC;
 }

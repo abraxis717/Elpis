@@ -13,11 +13,13 @@ pub struct Core {
     authority: Option<Authority>,
     refused: Option<i32>,
     cr5_prod: Option<cognitive_native::Persistent>,
+    governor_slot: Option<cognitive_native::GovernorContinuation>,
+    refinement_session: Option<cognitive_native::GovernorRefinementSession>,
 }
 impl Core {
     pub fn new(template:SessionTemplate)->Result<Self,Error>{
         template.validate()?;
-        Ok(Self{template,sessions:0,authority:None,refused:None,cr5_prod:None})
+        Ok(Self{template,sessions:0,authority:None,refused:None,cr5_prod:None,governor_slot:None,refinement_session:None})
     }
     pub fn open(&mut self)->Result<Snapshot,Error>{
         if self.authority.is_some(){return Err(Code::Open.into());}
@@ -31,7 +33,12 @@ impl Core {
         Ok(snapshot)
     }
     // Native transaction/turn storage is destroyed before the borrowed session.
-    pub fn close(&mut self){drop(self.cr5_prod.take());self.authority=None;}
+    pub fn close(&mut self){
+        self.governor_slot=None;
+        self.refinement_session=None;
+        drop(self.cr5_prod.take());
+        self.authority=None;
+    }
     pub fn is_open(&self)->bool{self.authority.is_some()}
     fn live(&self)->Result<(),Error>{self.authority().map(|_|())}
     fn authority(&self)->Result<&Authority,Error>{self.authority.as_ref().ok_or(Rt::Closed.into())}

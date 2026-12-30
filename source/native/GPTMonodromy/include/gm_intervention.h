@@ -1,3 +1,4 @@
+#include <math.h>
 #ifndef ELPIS_GM_INTERVENTION_H
 #define ELPIS_GM_INTERVENTION_H
 
@@ -27,5 +28,42 @@ int gmi_evaluate(
     uint32_t op,
     gmi_prediction *out
 );
+
+
+/* Residual at the candidate's prospective committed row. */
+int gmi_prospective_energy(
+    const double *,
+    const gmi_prediction *,
+    double *
+);
+
+
+/*
+ * Local refinement domain: finite, non-expanding
+ * relative to the committed row's infinity norm.
+ */
+static inline int gmi_row_nonexpanding(
+    const double current[3],
+    const double proposed[3]
+){
+    if(!current||!proposed)return 0;
+
+    double before=0.0;
+    double after=0.0;
+
+    for(unsigned i=0;i<3u;++i){
+        if(!isfinite(current[i])||
+           !isfinite(proposed[i]))
+            return 0;
+
+        const double a=fabs(current[i]);
+        const double b=fabs(proposed[i]);
+
+        if(a>before)before=a;
+        if(b>after)after=b;
+    }
+
+    return after<=before;
+}
 
 #endif

@@ -78,3 +78,28 @@ int gmi_evaluate(
     *out=next;
     return GMI_OK;
 }
+
+
+/*
+ * Evaluate the residual at a prospective committed row.
+ * This is advisory, read-only and allocation-free.
+ */
+int gmi_prospective_energy(
+    const double *weights,
+    const gmi_prediction *candidate,
+    double *out)
+{
+    if(!weights||!candidate||!out)
+        return GMI_INVALID;
+
+    gmi_prediction next;
+
+    int rc=gmi_evaluate(
+        weights,candidate->prediction,0u,&next
+    );
+
+    if(rc!=GMI_OK)return rc;
+
+    *out=next.energy;
+    return GMI_OK;
+}

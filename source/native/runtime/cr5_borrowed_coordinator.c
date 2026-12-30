@@ -40,6 +40,9 @@ struct ct_runtime {
     uint32_t failed,width,mode,owns_session; uint64_t token; size_t payload;
     elpis_ecs_c_session_coordinate borrowed_pin;
     tb_ledger ledger; tb_ledger *budget;
+    size_t context_component_ceiling;
+    size_t context_peak_component;
+    size_t context_turn_bytes;
 };
 int ct_budget_open(const ct_runtime*r){return r&&r->ledger.open;}
 int ct_budget_start(ct_runtime*r,const ct_turn_budget*limit){
@@ -57,6 +60,7 @@ int ct_budget_start(ct_runtime*r,const ct_turn_budget*limit){
     for(unsigned i=0;i<TB_N;i++)if(limit->v[i]>tb_ceiling.v[i])return CT_FUEL;
     elpis_ecs_c_session_coordinate pin;int rc=elpis_ecs_c_session_read_coordinate(r->session,&pin);if(rc)return rc;
     memset(&r->ledger,0,sizeof r->ledger);r->ledger.limit=*limit;r->ledger.pin=pin;r->ledger.open=1;
+    r->context_turn_bytes=0;
     r->admission.revision++;
     return 0;
 }
@@ -230,11 +234,17 @@ int ct_stats_read(const ct_runtime *r,ct_stats *out){
     gdc_stats context_stats;
     rc=gdc_inspect(r->context_directory,&context_stats);
     if(rc)return rc;
+    size_t backing=0,live=0;
+    rc=gdc_owned_usage(r->context_directory,&backing);
+    if(rc)return rc;
     if(context_stats.metadata_bytes>SIZE_MAX-r->payload)
         return CT_INVARIANT;
+    live=r->payload+context_stats.metadata_bytes;
+    if(backing>SIZE_MAX-live)
+        return CT_INVARIANT;
+    live+=backing;
     *out=(ct_stats){g.resident,p.resident,e.records,e.locators,
-        r->token!=0,r->failed,
-        r->payload+context_stats.metadata_bytes};
+        r->token!=0,r->failed,live};
     return 0;
 }
 int ct_entity_at(const ct_runtime *r,uint32_t i,elpis_ecs_c_entity *out){return r&&out?elpis_ecs_c_session_entity_at(r->session,i,out):CT_INVALID;}
@@ -1958,14 +1968,14 @@ int gm_owner_begin_refinement(
         return CT_INVARIANT;
 
     /*
-     * Bound both numerical evaluations and
+     * Bound all three numerical evaluations and
      * reserve the single-row execution panel.
      *
      * No change to existing budget ceilings.
      */
     rc=tb_charge(
         r,(ct_turn_budget){.v={
-            [TB_READS]=2,
+            [TB_READS]=3,
             [TB_PANEL]=1
         }}
     );
@@ -1987,9 +1997,32 @@ int gm_owner_begin_refinement(
 
     if(rc!=GMI_OK)return CT_INVARIANT;
 
+    if(!gmi_row_nonexpanding(
+        row,candidate.prediction))
+        return CT_AUTHORITY;
+
     if(!(baseline.energy-candidate.energy>
          min_improvement))
         return CT_AUTHORITY;
+
+    /*
+     * Revalidate prospective descent independently of
+     * the governor's advisory numerical selection.
+     * This occurs before opening a mutation transaction.
+     */
+    double prospective;
+
+    rc=gmi_prospective_energy(
+        slow,&candidate,&prospective
+    );
+
+    if(rc==GMI_NONFINITE)return CT_AUTHORITY;
+    if(rc!=GMI_OK)return CT_INVARIANT;
+
+    if(!(baseline.energy-prospective>
+         min_improvement))
+        return CT_AUTHORITY;
+
 
     gds_handle handle;
 
@@ -2742,5 +2775,538 @@ int ct_context_validate_mapping(
     return gdc_validate_mapping(
         r->context_directory,
         &mapping->mapping
+    );
+}
+
+
+/*
+ * RuntimeCore-owned volatile context.
+ *
+ * The component ceiling is installed once, before
+ * Rust publishes the Persistent owner.
+ *
+ * Context byte-work has an explicit per-turn bound
+ * independent of the existing numerical fuel ABI.
+ */
+#define CT_CONTEXT_TURN_BYTES ((size_t)1048576u)
+#define CT_CONTEXT_RESIDENCY_LIMIT 309
+
+typedef struct {
+    size_t component_ceiling;
+    size_t live_component;
+    size_t backing_bytes;
+    size_t metadata_bytes;
+    size_t peak_component;
+    size_t turn_bytes_used;
+    size_t turn_bytes_limit;
+} ct_context_residency;
+
+static int ct_context_live(
+    const ct_runtime *r,
+    size_t *live,
+    size_t *backing,
+    size_t *metadata)
+{
+    gdc_stats s;
+    size_t b=0,n=0;
+    int rc;
+
+    if(!r||!live||!backing||!metadata)
+        return CT_INVALID;
+
+    rc=gdc_inspect(r->context_directory,&s);
+    if(rc)return rc;
+
+    rc=gdc_owned_usage(r->context_directory,&b);
+    if(rc)return rc;
+
+    if(s.metadata_bytes>SIZE_MAX-r->payload)
+        return CT_INVARIANT;
+
+    n=r->payload+s.metadata_bytes;
+
+    if(b>SIZE_MAX-n)
+        return CT_INVARIANT;
+
+    *live=n+b;
+    *backing=b;
+    *metadata=s.metadata_bytes;
+    return 0;
+}
+
+int ct_context_install_ceiling(
+    ct_runtime *r,size_t ceiling)
+{
+    size_t live,backing,metadata;
+    int rc;
+
+    if(!r||!ceiling)
+        return CT_INVALID;
+
+    if(r->failed)
+        return CT_POISONED;
+
+    if(r->token||r->ledger.open||r->admission.busy)
+        return CT_BUSY;
+
+    if(r->context_component_ceiling)
+        return CT_AUTHORITY;
+
+    rc=ct_context_live(r,&live,&backing,&metadata);
+    if(rc)return rc;
+
+    if(backing)
+        return CT_INVARIANT;
+
+    if(live>ceiling)
+        return CT_CONTEXT_RESIDENCY_LIMIT;
+
+    r->context_component_ceiling=ceiling;
+    r->context_peak_component=live;
+    return 0;
+}
+
+int ct_context_residency_read(
+    const ct_runtime *r,
+    ct_context_residency *out)
+{
+    ct_context_residency next={0};
+    int rc;
+
+    if(!r||!out)
+        return CT_INVALID;
+
+    if(r->failed)
+        return CT_POISONED;
+
+    if(r->token||r->admission.busy)
+        return CT_BUSY;
+
+    if(!r->context_component_ceiling)
+        return CT_AUTHORITY;
+
+    rc=ct_context_live(
+        r,&next.live_component,
+        &next.backing_bytes,
+        &next.metadata_bytes
+    );
+    if(rc)return rc;
+
+    next.component_ceiling=r->context_component_ceiling;
+    next.peak_component=r->context_peak_component;
+    next.turn_bytes_used=r->context_turn_bytes;
+    next.turn_bytes_limit=CT_CONTEXT_TURN_BYTES;
+
+    *out=next;
+    return 0;
+}
+
+static int ct_context_guard(
+    ct_runtime *r,
+    const eve_coordinate *expected)
+{
+    if(!r||!expected)
+        return CT_INVALID;
+
+    if(r->failed)
+        return CT_POISONED;
+
+    if(r->token||r->admission.busy)
+        return CT_BUSY;
+
+    if(!r->context_component_ceiling)
+        return CT_AUTHORITY;
+
+    if(!r->ledger.open)
+        return CT_FUEL;
+
+    return current(r,expected);
+}
+
+static int ct_context_charge(
+    ct_runtime *r,size_t bytes)
+{
+    int rc;
+
+    if(r->context_turn_bytes>CT_CONTEXT_TURN_BYTES)
+        return CT_INVARIANT;
+
+    if(bytes>CT_CONTEXT_TURN_BYTES-r->context_turn_bytes)
+        return CT_FUEL;
+
+    rc=tb_charge(r,(ct_turn_budget){.v={[TB_READS]=1}});
+    if(rc)return rc;
+
+    r->context_turn_bytes+=bytes;
+    return 0;
+}
+
+int ct_context_publish_owned(
+    ct_runtime *r,
+    const eve_coordinate *expected,
+    uint64_t expected_revision,
+    uint32_t page,
+    const void *bytes,
+    size_t length)
+{
+    gdc_stats s;
+    size_t live,backing,metadata,cost,required;
+    int rc;
+
+    if(!bytes)
+        return CT_INVALID;
+
+    rc=ct_context_guard(r,expected);
+    if(rc)return rc;
+
+    rc=gdc_inspect(r->context_directory,&s);
+    if(rc)return rc;
+
+    if(page>=s.logical_pages)
+        return CT_INVALID;
+
+    required=s.page_bytes;
+
+    if(page==s.logical_pages-1u)
+        required=GDC_CAPACITY-(size_t)page*s.page_bytes;
+
+    if(length!=required)
+        return CT_INVALID;
+
+    if(s.revision!=expected_revision)
+        return GDC_STALE;
+
+    rc=ct_context_live(r,&live,&backing,&metadata);
+    if(rc)return rc;
+
+    rc=gdc_owned_prepare_cost(r->context_directory,page,&cost);
+    if(rc)return rc;
+
+    if(live>r->context_component_ceiling)
+        return CT_INVARIANT;
+
+    if(cost>r->context_component_ceiling-live)
+        return CT_CONTEXT_RESIDENCY_LIMIT;
+
+    rc=ct_context_charge(r,length);
+    if(rc)return rc;
+
+    rc=gdc_owned_publish(
+        r->context_directory,page,bytes,length,
+        expected_revision,
+        r->context_component_ceiling-live
+    );
+    if(rc)return rc;
+
+    if(live+cost>r->context_peak_component)
+        r->context_peak_component=live+cost;
+
+    return 0;
+}
+
+int ct_context_remove_owned(
+    ct_runtime *r,
+    const eve_coordinate *expected,
+    uint64_t expected_revision,
+    uint32_t page)
+{
+    gdc_stats s;
+    int rc=ct_context_guard(r,expected);
+    if(rc)return rc;
+
+    rc=gdc_inspect(r->context_directory,&s);
+    if(rc)return rc;
+
+    if(page>=s.logical_pages)
+        return CT_INVALID;
+
+    if(s.revision!=expected_revision)
+        return GDC_STALE;
+
+    rc=ct_context_charge(r,0);
+    if(rc)return rc;
+
+    return gdc_remove(
+        r->context_directory,page,expected_revision
+    );
+}
+
+int ct_context_copy_owned(
+    ct_runtime *r,
+    const ct_context_mapping *mapping,
+    void *out,size_t length)
+{
+    int rc;
+
+    if(!mapping||!out||!length)
+        return CT_INVALID;
+
+    rc=ct_context_guard(r,&mapping->coordinate);
+    if(rc)return rc;
+
+    rc=gdc_validate_mapping(
+        r->context_directory,&mapping->mapping
+    );
+    if(rc)return rc;
+
+    if(length>mapping->mapping.available)
+        return GDC_RANGE;
+
+    rc=ct_context_charge(r,length);
+    if(rc)return rc;
+
+    return gdc_owned_copy(
+        r->context_directory,&mapping->mapping,out,length
+    );
+}
+
+
+/*
+ * M2I4B: owner-authorized atomic context publication.
+ *
+ * The input descriptor array and payloads are borrowed
+ * synchronously. RuntimeCore retains no caller pointer.
+ *
+ * All directory, residency and byte-budget checks precede
+ * allocation. Operation fuel is charged atomically for the
+ * entire admitted batch.
+ */
+
+int ct_context_apply_owned(
+    ct_runtime *r,
+    const eve_coordinate *expected,
+    uint64_t expected_revision,
+    const gdc_owned_change *changes,
+    size_t count)
+{
+    gdc_owned_batch_cost plan;
+    size_t live,backing,metadata;
+    size_t admitted_peak;
+    int rc;
+
+    if(!r || !expected || (count && !changes))
+        return CT_INVALID;
+
+    rc=ct_context_guard(r,expected);
+
+    if(rc)
+        return rc;
+
+    rc=gdc_owned_batch_plan(
+        r->context_directory,
+        changes,
+        count,
+        expected_revision,
+        &plan);
+
+    if(rc)
+        return rc;
+
+    if(!count)
+        return 0;
+
+    rc=ct_context_live(
+        r,&live,&backing,&metadata);
+
+    if(rc)
+        return rc;
+
+    if(live>r->context_component_ceiling ||
+       plan.peak_extra_bytes>
+           r->context_component_ceiling-live)
+        return CT_CONTEXT_RESIDENCY_LIMIT;
+
+    if(r->context_turn_bytes>CT_CONTEXT_TURN_BYTES ||
+       plan.payload_prepare_bytes>
+           CT_CONTEXT_TURN_BYTES-r->context_turn_bytes)
+        return CT_FUEL;
+
+    /*
+     * gdc_owned_batch_plan has already enforced the
+     * structural operation-count bound.
+     *
+     * Charge one operation per page, including retirements.
+     * The ledger performs an all-or-nothing fuel charge.
+     */
+
+    rc=tb_charge(
+        r,
+        (ct_turn_budget){.v={[TB_READS]=count}});
+
+    if(rc)
+        return rc;
+
+    r->context_turn_bytes+=plan.payload_prepare_bytes;
+
+    admitted_peak=live+plan.peak_extra_bytes;
+
+    rc=gdc_owned_apply(
+        r->context_directory,
+        changes,
+        count,
+        expected_revision,
+        r->context_component_ceiling-live);
+
+    if(!rc &&
+       admitted_peak>r->context_peak_component)
+        r->context_peak_component=admitted_peak;
+
+    return rc;
+}
+
+
+/*
+ * M2I5A: geometric context consumption.
+ *
+ * Geometry remains owned by RuntimeCore's canonical index.
+ * A geometric address identifies a logical byte position;
+ * it is not a physical pointer, owner capability, or lease.
+ *
+ * Each geometric operation requires a current owner
+ * coordinate and an admitted turn.
+ */
+
+int ct_context_geometry_encode(
+    ct_runtime *r,
+    const eve_coordinate *expected,
+    uint32_t address,
+    gdc_geometric_address *out)
+{
+    gdc_geometric_address next;
+    int rc;
+
+    if(!r || !expected || !out ||
+       address>=GDC_CAPACITY)
+        return CT_INVALID;
+
+    rc=ct_context_guard(r,expected);
+    if(rc)return rc;
+
+    rc=tb_charge(r,(ct_turn_budget){
+        .v={[TB_READS]=1}
+    });
+    if(rc)return rc;
+
+    rc=gdc_geometry_encode(
+        r->index,address,&next);
+
+    if(rc)return CT_INVALID;
+
+    *out=next;
+    return 0;
+}
+
+int ct_context_geometry_decode(
+    ct_runtime *r,
+    const eve_coordinate *expected,
+    const gdc_geometric_address *address,
+    uint32_t *out)
+{
+    uint32_t next;
+    int rc;
+
+    if(!r || !expected || !address || !out)
+        return CT_INVALID;
+
+    rc=ct_context_guard(r,expected);
+    if(rc)return rc;
+
+    rc=tb_charge(r,(ct_turn_budget){
+        .v={[TB_READS]=1}
+    });
+    if(rc)return rc;
+
+    rc=gdc_geometry_decode(
+        r->index,address,&next);
+
+    if(rc)return CT_INVALID;
+
+    *out=next;
+    return 0;
+}
+
+int ct_context_geometry_mapping(
+    ct_runtime *r,
+    const eve_coordinate *expected,
+    const gdc_geometric_address *address,
+    ct_context_mapping *out)
+{
+    ct_context_mapping next={0};
+    int rc;
+
+    if(!r || !expected || !address || !out)
+        return CT_INVALID;
+
+    rc=ct_context_guard(r,expected);
+    if(rc)return rc;
+
+    /*
+     * One geometric decode and one directory resolution.
+     * Reserve both operations before executing either.
+     */
+    rc=tb_charge(r,(ct_turn_budget){
+        .v={[TB_READS]=2}
+    });
+    if(rc)return rc;
+
+    rc=gdc_geometry_resolve(
+        r->index,
+        r->context_directory,
+        address,
+        &next.mapping);
+
+    if(rc)return rc;
+
+    next.coordinate=*expected;
+    *out=next;
+    return 0;
+}
+
+/*
+ * Fused geometric lookup and scoped byte readout.
+ *
+ * No mapping pointer escapes this operation. The existing
+ * copy primitive enforces generation, owner and byte fuel.
+ * Output remains untouched on all rejected operations.
+ */
+
+int ct_context_geometry_copy(
+    ct_runtime *r,
+    const eve_coordinate *expected,
+    const gdc_geometric_address *address,
+    void *out,
+    size_t length)
+{
+    ct_context_mapping mapping;
+    int rc;
+
+    if(!out || !length)
+        return CT_INVALID;
+
+    rc=ct_context_geometry_mapping(
+        r,expected,address,&mapping);
+
+    if(rc)return rc;
+
+    return ct_context_copy_owned(
+        r,&mapping,out,length);
+}
+
+
+/*
+ * Reserve bounded numerical selector work against the
+ * existing owner ledger. No independent fuel store.
+ */
+int gm_owner_charge_selector_predictions(
+    const ct_runtime *r,uint32_t units)
+{
+    if(!r||units<1u||units>11u||
+       !(units&1u))
+        return CT_INVALID;
+
+    return tb_charge(
+        r,(ct_turn_budget){.v={
+            [TB_READS]=units
+        }}
     );
 }

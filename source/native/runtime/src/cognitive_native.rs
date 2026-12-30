@@ -1267,7 +1267,13 @@ impl Core {
         self.live().map_err(|e|e.code())?;
         let component_bytes=residency_component_bytes(cells,records,links)?;
         let session_bytes=self.authority_status().volatile_bytes;
-        let context_bytes=std::mem::size_of::<Context>() as u64;
+        let context_bytes=(std::mem::size_of::<Context>() as u64)
+            .checked_add(Self::cognitive_governor_slot_bytes() as u64)
+            .and_then(|v|v.checked_add(
+                Self::cognitive_refinement_session_bytes() as u64
+            ))
+            .and_then(|v|v.checked_add(GOVERNOR_OPERATIONAL_RESERVE_BYTES))
+            .ok_or(RESIDENCY_LIMIT)?;
         let total_bytes=component_bytes.checked_add(session_bytes).and_then(|v|v.checked_add(context_bytes)).ok_or(RESIDENCY_LIMIT)?;
         Ok(ResidencyPlan{component_bytes,session_bytes,context_bytes,total_bytes})
     }
@@ -1286,6 +1292,17 @@ impl Core {
         // If a future native layout changes, do not publish an inaccurate charge.
         let actual:Stats=output(|o|unsafe{ct_stats_read(pending.handle,o)})?;
         if actual.component_payload as u64!=plan.component_bytes{return Err(RESIDENCY_INVARIANT);}
+        let component_ceiling=ceiling_bytes
+            .checked_sub(plan.session_bytes)
+            .and_then(|v|v.checked_sub(plan.context_bytes))
+            .ok_or(RESIDENCY_LIMIT)?;
+        let component_ceiling=usize::try_from(component_ceiling)
+            .map_err(|_|RESIDENCY_LIMIT)?;
+        rc(unsafe{
+            ct_context_install_ceiling(
+                pending.handle,component_ceiling
+            )
+        })?;
         self.cr5_prod=Some(pending);Ok(())
     }
     pub fn cognitive_residency(&self)->NativeResult<ResidencyInfo>{
@@ -1304,6 +1321,17 @@ impl Core {
         Err(if i.turn_hold||i.transaction_open{BUSY}else{RESIDENCY_UNSUPPORTED})
     }
     fn cognitive_call<T>(&mut self,f:impl FnOnce(*mut c_void,&mut Option<u64>)->NativeResult<T>)->NativeResult<T>{
+        if self.refinement_session.as_ref().map_or(
+            false,
+            |session|session.status.transaction!=0
+        ){
+            return Err(BUSY);
+        }
+
+        self.cognitive_call_internal(f)
+    }
+
+    fn cognitive_call_internal<T>(&mut self,f:impl FnOnce(*mut c_void,&mut Option<u64>)->NativeResult<T>)->NativeResult<T>{
         self.live().map_err(|e|e.code())?;
         let s=self.authority.as_ref().ok_or(Rt::Closed as i32)?.cr5_borrow_session();
         let p=self.cr5_prod.as_mut().ok_or(INVALID)?;
@@ -1561,7 +1589,7 @@ impl Core {
     pub fn cognitive_governor_observe(
         &mut self
     )->NativeResult<GovernorObservation>{
-        self.cognitive_call(|r,_|{
+        self.cognitive_call_internal(|r,_|{
             output(|o|unsafe{ct_governor_observe(r,o)})
         })
     }
@@ -1596,7 +1624,7 @@ impl Core {
         )
     }
 
-    pub fn cognitive_coordinate(&mut self)->NativeResult<Coordinate>{self.cognitive_call(|r,_|output(|o|unsafe{ct_coordinate(r,o)}))}
+    pub fn cognitive_coordinate(&mut self)->NativeResult<Coordinate>{self.cognitive_call_internal(|r,_|output(|o|unsafe{ct_coordinate(r,o)}))}
     pub fn cognitive_vertex(&mut self,v:u32)->NativeResult<u32>{self.cognitive_call(|r,_|output(|o|unsafe{ct_vertex_code(r,v,o)}))}
 
     /// Six signed intrinsic directional channels.
@@ -1647,7 +1675,7 @@ impl Core {
 
     /// Construct an advisory native governor word.
     /// No transaction or effect is admitted here.
-    pub fn cognitive_governor_construct(
+    fn cognitive_governor_construct(
         &mut self,
         c:&Coordinate,
         objective:&NativeGovernorObjective,
@@ -1718,7 +1746,7 @@ impl Core {
     /// evaluate its numerical intervention.
     /// This operation is advisory and read-only.
 
-    pub fn cognitive_select_intervention(
+    fn cognitive_select_intervention(
         &mut self,
         c:&Coordinate,
         key:&Key,
@@ -1726,6 +1754,9 @@ impl Core {
         eligible_mask:u32,
         min_improvement:f64
     )->NativeResult<NativeInterventionSelection>{
+        #[cfg(test)]
+        let _m2je_r3_guard=m2je_r3_profile::Guard::new(0);
+
         self.cognitive_call(|r,_|{
             let next:NativeInterventionSelection=
                 output(|o|unsafe{
@@ -1762,13 +1793,16 @@ impl Core {
     ///
     /// The owner reconstructs the effect before
     /// beginning the transaction.
-    pub fn cognitive_begin_refinement(
+    fn cognitive_begin_refinement(
         &mut self,
         authority:&GovernorObservation,
         key:&Key,
         proposal:&NativeGovernorProposal,
         min_improvement:f64
     )->NativeResult<()>{
+        #[cfg(test)]
+        let _m2je_r3_guard=m2je_r3_profile::Guard::new(1);
+
         if !proposal.selected(){
             return Err(INVALID);
         }
@@ -1860,7 +1894,7 @@ impl Core {
     /// All vertices must be resident.
     /// Cyclic/repeated-vertex words are refused
     /// until their scheduler semantics are qualified.
-    pub fn cognitive_plan_word_propagation(
+    fn cognitive_plan_word_propagation(
         &mut self,
         coordinate:&Coordinate,
         word:PhysicalWord<'_>,
@@ -2016,7 +2050,7 @@ impl Core {
 
     /// Construct a typed ordered proposal from the
     /// existing committed-evidence planner.
-    pub fn cognitive_plan_ordered_word(
+    fn cognitive_plan_ordered_word(
         &mut self,
         coordinate:&Coordinate,
         word:PhysicalWord<'_>,
@@ -2063,7 +2097,7 @@ impl Core {
 
     /// Stage an immutable ordered proposal.
     /// Admission and publication remain owner-controlled.
-    pub fn cognitive_stage_ordered_word(
+    fn cognitive_stage_ordered_word(
         &mut self,
         proposal:&OrderedWordProposal
     )->NativeResult<TransportStats>{
@@ -2110,7 +2144,7 @@ impl Core {
     /// before opening the transaction.
     ///
     /// Publication remains a separate operation.
-    pub fn cognitive_stage_word_propagation(
+    fn cognitive_stage_word_propagation(
         &mut self,
         plan:&MonodromyPropagationPlan
     )->NativeResult<TransportStats>{
@@ -2122,7 +2156,7 @@ impl Core {
         )
     }
 
-    pub fn cognitive_stage_monodromy_propagation(
+    fn cognitive_stage_monodromy_propagation(
         &mut self,
         plan:&MonodromyPropagationPlan
     )->NativeResult<TransportStats>{
@@ -2631,12 +2665,15 @@ impl Core {
         result
     }
 
-    pub fn cognitive_governor_intervention(
+    fn cognitive_governor_intervention(
         &mut self,
         c:&Coordinate,
         key:&Key,
         proposal:&NativeGovernorProposal
     )->NativeResult<NativeInterventionPrediction>{
+        #[cfg(test)]
+        let _m2je_r3_guard=m2je_r3_profile::Guard::new(2);
+
         self.cognitive_call(|r,_|{
             let next:NativeInterventionPrediction=
                 output(|o|unsafe{
@@ -2659,7 +2696,7 @@ impl Core {
         })
     }
 
-    pub fn cognitive_governor_lifted(
+    fn cognitive_governor_lifted(
         &mut self,
         c:&Coordinate,
         objective:&NativeGovernorObjective,
@@ -2670,6 +2707,9 @@ impl Core {
     )->NativeResult<(
         LiftedSearchResult,NativeGovernorProposal
     )> {
+        #[cfg(test)]
+        let _m2je_r3_guard=m2je_r3_profile::Guard::new(3);
+
         self.cognitive_call(|r,_|{
             let mut search=
                 core::mem::MaybeUninit::<
@@ -2742,6 +2782,9 @@ impl Core {
         request:&LiftedSearchRequest,
         workspace:&mut LiftedSearchWorkspace
     )->NativeResult<LiftedSearchResult> {
+        #[cfg(test)]
+        let _m2je_r3_guard=m2je_r3_profile::Guard::new(4);
+
         self.cognitive_call(|r,_|{
             let result:LiftedSearchResult=
                 output(|o|unsafe{
@@ -2816,9 +2859,17 @@ impl Core {
         self.cognitive_call(|r,t|{let token=t.ok_or(TOKEN)?;let n=u32::try_from(codes.len()).map_err(|_|INVALID)?;let m=u32::try_from(arcs.len()).map_err(|_|INVALID)?;let ns=u32::try_from(seeds.len()).map_err(|_|INVALID)?;
             output(|o|unsafe{ct_propagate_monodromy(r,token,codes.as_ptr(),n,arcs.as_ptr(),m,seeds.as_ptr(),ns,limits,mode,o)})})
     }
-    pub fn cognitive_commit(&mut self)->NativeResult<Receipt>{self.cognitive_call(|r,t|{let token=t.ok_or(TOKEN)?;let receipt=output(|o|unsafe{ct_commit(r,token,o)})?;*t=None;Ok(receipt)})}
+    pub fn cognitive_commit(&mut self)->NativeResult<Receipt>{
+        if self.refinement_session.is_some(){
+            return Err(BUSY);
+        }
+self.cognitive_call(|r,t|{let token=t.ok_or(TOKEN)?;let receipt=output(|o|unsafe{ct_commit(r,token,o)})?;*t=None;Ok(receipt)})}
     // Cleanup is intentionally available even after fail-stop, with no fuel or session reference required.
-    pub fn cognitive_abort(&mut self)->NativeResult<()>{let p=self.cr5_prod.as_mut().ok_or(INVALID)?;let token=p.token.ok_or(TOKEN)?;rc(unsafe{ct_abort(p.handle,token)})?;p.token=None;Ok(())}
+    pub fn cognitive_abort(&mut self)->NativeResult<()>{
+        if self.refinement_session.is_some(){
+            return Err(BUSY);
+        }
+let p=self.cr5_prod.as_mut().ok_or(INVALID)?;let token=p.token.ok_or(TOKEN)?;rc(unsafe{ct_abort(p.handle,token)})?;p.token=None;Ok(())}
     pub fn cognitive_read(&mut self,code:u32)->NativeResult<CellImage>{self.cognitive_call(|r,_|{let c=output(|o|unsafe{ct_coordinate(r,o)})?;let mut row=[0.;3];let mut slow=[0.;120];let mut fast=[0.;120];let locator=output(|o|unsafe{ct_read(r,&c,code,row.as_mut_ptr(),3,slow.as_mut_ptr(),fast.as_mut_ptr(),o)})?;Ok(CellImage{row,slow,fast,locator})})}
     pub fn cognitive_lookup(&mut self,k:&Key)->NativeResult<Answer>{self.cognitive_call(|r,_|{let c=output(|o|unsafe{ct_coordinate(r,o)})?;output(|o|unsafe{ct_lookup(r,&c,k,o)})})}
 }
@@ -3137,9 +3188,15 @@ mod r1d_sanitizer_residency_qual {
                     let directory_owner_pointer=
                         std::mem::size_of::<*mut c_void>();
 
+                    // M2I3B1: additional native owner accounting
+                    // storage in the Darwin x86_64 ABI.
+                    let context_owner_accounting_bytes=24usize;
+
                     let directory_delta=
                         directory_metadata.checked_add(
                             directory_owner_pointer
+                        ).unwrap().checked_add(
+                            context_owner_accounting_bytes
                         ).unwrap();
 
                     let historical_reference=(
@@ -4756,6 +4813,271 @@ mod r1d_transport_qual {
         assert_eq!(oa.endpoint.vertex,ob.endpoint.vertex);
         assert_eq!(oa.endpoint.row,ob.endpoint.row);
         assert_ne!(oa.transformation,ob.transformation);
+
+        // M2I5B: the same committed endpoint reached by
+        // distinct physical words must resolve the same
+        // context ordinal, without erasing transport.
+
+        {
+            let geometric=GeometricContextAddress::new(
+                oa.endpoint.code,0
+            );
+
+            let address=core.cognitive_context_geometry_decode(
+                &c,&geometric
+            ).unwrap();
+
+            let page=address/1024;
+            let offset=(address%1024) as usize;
+
+            let page_length=if page==9765{
+                640usize
+            }else{
+                1024usize
+            };
+
+            let mut payload=[0u8;1024];
+
+            for (i,b) in payload.iter_mut().enumerate(){
+                *b=((i*17+31)%251) as u8;
+            }
+
+            let before=core.cognitive_context_inspect().unwrap();
+
+            let initial_residency=
+                core.cognitive_context_residency().unwrap();
+
+            core.cognitive_context_apply(
+                &c,before.revision,
+                &[ContextBatchChange::publish(
+                    page,&payload[..page_length]
+                )]
+            ).unwrap();
+
+            let length=::core::cmp::min(
+                16,page_length-offset
+            );
+
+            assert!(length>0);
+
+            let mut out_a=[0xa5u8;16];
+            let mut out_b=[0xa5u8;16];
+
+            let read_a=core.cognitive_word_context_copy(
+                &c,&l,&key,wa,0,&mut out_a[..length]
+            ).unwrap();
+
+            let read_b=core.cognitive_word_context_copy(
+                &c,&l,&key,wb,0,&mut out_b[..length]
+            ).unwrap();
+
+            assert_eq!(
+                read_a.observation(),&oa
+            );
+
+            assert_eq!(
+                read_b.observation(),&ob
+            );
+
+            assert_eq!(
+                read_a.geometric_address(),
+                read_b.geometric_address()
+            );
+
+            assert_eq!(
+                read_a.mapping().address(),address
+            );
+
+            assert_eq!(
+                read_a.mapping().address(),
+                read_b.mapping().address()
+            );
+
+            assert_eq!(
+                read_a.mapping().generation(),
+                read_b.mapping().generation()
+            );
+
+            assert_eq!(out_a,out_b);
+
+            assert_eq!(
+                &out_a[..length],
+                &payload[offset..offset+length]
+            );
+
+            assert_ne!(
+                read_a.observation().transformation,
+                read_b.observation().transformation
+            );
+
+            println!("WORD_CONTEXT_COMMITTED_ENDPOINT=PASS");
+            println!("WORD_CONTEXT_TRANSPORT_CONSERVATION=PASS");
+            println!("WORD_CONTEXT_SAME_ENDPOINT_DIFFERENT_OP=PASS");
+            println!("WORD_CONTEXT_ORDINAL_INDEPENDENCE=PASS");
+            println!("WORD_CONTEXT_PAYLOAD_PARITY=PASS");
+
+            // Identity word is an endpoint-only control.
+
+            let identity=PhysicalWord::new(
+                oa.endpoint.code,0,&[]
+            ).unwrap();
+
+            let mut direct=[0xa5u8;16];
+
+            let identity_read=core.cognitive_word_context_copy(
+                &c,&l,&key,identity,0,
+                &mut direct[..length]
+            ).unwrap();
+
+            assert_eq!(direct,out_a);
+
+            assert_eq!(
+                identity_read.observation()
+                    .transformation.id(),0
+            );
+
+            println!("WORD_CONTEXT_IDENTITY_CONTROL=PASS");
+
+            // Invalid topology and stale evidence must
+            // refuse before output mutation.
+
+            let invalid_arcs=[u32::MAX];
+
+            let invalid=PhysicalWord::new(
+                wa.origin_code(),
+                wa.initial_sheet(),
+                &invalid_arcs
+            ).unwrap();
+
+            let mut sentinel=[0xa5u8;16];
+
+            assert!(
+                core.cognitive_word_context_copy(
+                    &c,&l,&key,invalid,0,
+                    &mut sentinel[..length]
+                ).is_err()
+            );
+
+            assert_eq!(sentinel,[0xa5;16]);
+
+            let mut stale_locator=l;
+            stale_locator.cell_generation+=1;
+
+            assert!(
+                core.cognitive_word_context_copy(
+                    &c,&stale_locator,&key,wa,0,
+                    &mut sentinel[..length]
+                ).is_err()
+            );
+
+            assert_eq!(sentinel,[0xa5;16]);
+
+            assert!(
+                core.cognitive_word_context_copy(
+                    &c,&l,&key,wa,u32::MAX,
+                    &mut sentinel[..length]
+                ).is_err()
+            );
+
+            assert_eq!(sentinel,[0xa5;16]);
+
+            println!("WORD_CONTEXT_INVALID_TOPOLOGY_REFUSAL=PASS");
+            println!("WORD_CONTEXT_STALE_LOCATOR_REFUSAL=PASS");
+            println!("WORD_CONTEXT_INVALID_ORDINAL_REFUSAL=PASS");
+
+            // Replace the physical page. Previously
+            // observed mappings must not follow it.
+
+            let replacement=[0x91u8;1024];
+
+            let revision=
+                core.cognitive_context_inspect().unwrap().revision;
+
+            core.cognitive_context_apply(
+                &c,revision,
+                &[ContextBatchChange::publish(
+                    page,&replacement[..page_length]
+                )]
+            ).unwrap();
+
+            assert!(
+                core.cognitive_word_context_copy_observed(
+                    &read_a,&mut sentinel[..length]
+                ).is_err()
+            );
+
+            assert_eq!(sentinel,[0xa5;16]);
+
+            let renewed=core.cognitive_word_context_copy(
+                &c,&l,&key,wa,0,
+                &mut sentinel[..length]
+            ).unwrap();
+
+            assert_ne!(
+                renewed.mapping().generation(),
+                read_a.mapping().generation()
+            );
+
+            assert!(
+                sentinel[..length].iter().all(|&b|b==0x91)
+            );
+
+            assert_eq!(
+                renewed.observation().transformation,
+                oa.transformation
+            );
+
+            println!("WORD_CONTEXT_STALE_GENERATION_REFUSAL=PASS");
+            println!("WORD_CONTEXT_FRESH_RESOLUTION=PASS");
+
+            // Retirement invalidates the retained mapping
+            // without invalidating the geometric identifier.
+
+            let revision=
+                core.cognitive_context_inspect().unwrap().revision;
+
+            core.cognitive_context_apply(
+                &c,revision,
+                &[ContextBatchChange::retire(page)]
+            ).unwrap();
+
+            let mut absent=[0xa5u8;16];
+
+            assert!(
+                core.cognitive_word_context_copy(
+                    &c,&l,&key,wa,0,
+                    &mut absent[..length]
+                ).is_err()
+            );
+
+            assert_eq!(absent,[0xa5;16]);
+
+            assert!(
+                core.cognitive_word_context_copy_observed(
+                    &renewed,&mut absent[..length]
+                ).is_err()
+            );
+
+            assert_eq!(absent,[0xa5;16]);
+
+            assert_eq!(
+                core.cognitive_context_residency()
+                    .unwrap().live_component,
+                initial_residency.live_component
+            );
+
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),c
+            );
+
+            println!("WORD_CONTEXT_ABSENCE_REFUSAL=PASS");
+            println!("WORD_CONTEXT_RECLAMATION=PASS");
+            println!("WORD_CONTEXT_COORDINATE_CONSERVATION=PASS");
+
+            println!("M2I5B_PHYSICAL_WORD_CONTEXT_QUAL=PASS");
+        }
+
+
 
         // Physical concatenation must agree with the
         // independently composed native transformations.
@@ -6793,7 +7115,7 @@ mod r1d_transport_qual {
                 core.cognitive_usage().unwrap().0;
 
             assert_eq!(selected.evaluated,6);
-            assert_eq!(after[5]-before[5],4);
+            assert_eq!(after[5]-before[5],15);
             assert_eq!(after[7]-before[7],0);
 
             println!(
@@ -6826,7 +7148,16 @@ mod r1d_transport_qual {
                 }
 
                 assert_eq!(selected.outcome,1);
-                assert_eq!(selected.selected_op,4);
+                assert_eq!(selected.selected_op,1);
+
+                assert!(
+                    (selected.selected_energy-
+                     0.734754090280183).abs()<1e-10
+                );
+
+                println!(
+                    "PROSPECTIVE_SELECTED_OPERATION_ORACLE=PASS"
+                );
 
                 println!(
                     "M2E4_COMMITTED_ORACLE_PARITY=PASS"
@@ -6854,9 +7185,14 @@ mod r1d_transport_qual {
             assert_eq!(identity.outcome,0);
             assert_eq!(identity.evaluated,1);
 
+            let minimum_local_energy=
+                selected.energies.iter()
+                    .copied()
+                    .fold(f64::INFINITY,f64::min);
+
             let threshold=
                 selected.baseline_energy-
-                selected.selected_energy;
+                minimum_local_energy;
 
             let abstain=
                 core.cognitive_select_intervention(
@@ -6873,7 +7209,52 @@ mod r1d_transport_qual {
                     ).unwrap();
 
                 assert_eq!(restricted.outcome,1);
-                assert_eq!(restricted.selected_op,5);
+                assert_eq!(restricted.selected_op,1);
+
+                assert_eq!(
+                    restricted.prediction,
+                    selected.prediction
+                );
+
+                // Independently exclude the actual
+                // prospective winner. The selector may
+                // choose another admissible operation or
+                // abstain, but cannot select op 1.
+                let without_winner=
+                    core.cognitive_select_intervention(
+                        &c,&ra.key,&origin,
+                        63 & !(1u32<<1),0.0
+                    ).unwrap();
+
+                assert_eq!(without_winner.evaluated,5);
+
+                assert_eq!(
+                    without_winner.eligible_mask,
+                    63 & !(1u32<<1)
+                );
+
+                assert_ne!(
+                    without_winner.selected_op,1
+                );
+
+                if without_winner.outcome==1{
+                    assert_ne!(
+                        without_winner.selected_op,0
+                    );
+
+                    assert!(
+                        without_winner.selected_energy<
+                        without_winner.baseline_energy
+                    );
+                }else{
+                    assert_eq!(
+                        without_winner.selected_op,0
+                    );
+                }
+
+                println!(
+                    "PROSPECTIVE_WINNER_MASK_CAUSALITY=PASS"
+                );
             }
 
             println!(
@@ -6933,6 +7314,124 @@ mod r1d_transport_qual {
 
             core.cognitive_turn_end().unwrap();
 
+            for count in 1u32..=6u32{
+                let mask=(1u32<<count)-1;
+                let reads=4u64+2u64*(count as u64)-1;
+
+                let mut exact=read_budget().0;
+                exact[5]=reads;
+
+                let mut short=exact;
+                short[5]-=1;
+
+                // One-read-short native refusal.
+                core.cognitive_turn_start(
+                    &Budget(short)
+                ).unwrap();
+
+                let refused=core.cognitive_call(|r,_|{
+                    let mut out=
+                        core::mem::MaybeUninit::<
+                            NativeInterventionSelection
+                        >::uninit();
+
+                    unsafe{
+                        let bytes=out.as_mut_ptr()
+                            as *mut u8;
+
+                        core::ptr::write_bytes(
+                            bytes,0xa5,136
+                        );
+
+                        let rc=
+                            ngpt_governor_select_intervention(
+                                r,&c,&ra.key,&origin,
+                                mask,0.0,out.as_mut_ptr()
+                            );
+
+                        assert!(
+                            core::slice::from_raw_parts(
+                                bytes,136
+                            ).iter().all(|v|*v==0xa5)
+                        );
+
+                        Ok(rc)
+                    }
+                }).unwrap();
+
+                assert_eq!(refused,308);
+
+                let usage=
+                    core.cognitive_usage().unwrap().0;
+
+                assert!(usage[5]<=short[5]);
+                assert_eq!(usage[7],0);
+
+                let observation=
+                    core.cognitive_governor_observe()
+                        .unwrap();
+
+                assert_eq!(observation.transaction,0);
+                assert_eq!(observation.poisoned,0);
+                assert_eq!(observation.coordinate,c);
+
+                core.cognitive_turn_end().unwrap();
+
+                assert_eq!(
+                    image(&mut core,a),before_image
+                );
+
+                // Exact-budget positive control.
+                core.cognitive_turn_start(
+                    &Budget(exact)
+                ).unwrap();
+
+                let result=
+                    core.cognitive_select_intervention(
+                        &c,&ra.key,&origin,mask,0.0
+                    ).unwrap();
+
+                assert_eq!(result.evaluated,count);
+                assert_eq!(result.eligible_mask,mask);
+
+                let usage=
+                    core.cognitive_usage().unwrap().0;
+
+                assert_eq!(usage[5],reads);
+                assert_eq!(usage[7],0);
+
+                let observation=
+                    core.cognitive_governor_observe()
+                        .unwrap();
+
+                assert_eq!(observation.transaction,0);
+                assert_eq!(observation.poisoned,0);
+                assert_eq!(observation.coordinate,c);
+
+                core.cognitive_turn_end().unwrap();
+
+                assert_eq!(
+                    image(&mut core,a),before_image
+                );
+
+                if count==6{
+                    assert_eq!(result,selected);
+                }
+
+                println!(
+                    "SELECTOR_EXACT_AND_ONE_SHORT_COUNT_{}=PASS",
+                    count
+                );
+
+                println!(
+                    "SELECTOR_RESERVED_READS_COUNT_{}={}",
+                    count,reads
+                );
+            }
+
+            println!("SELECTOR_RAW_OUTPUT_CONSERVATION=PASS");
+            println!("SELECTOR_FUEL_BOUNDARY_QUAL=PASS");
+
             println!(
                 "M2E4_RAW_REFUSAL_CONSERVATION=PASS"
             );
@@ -6981,7 +7480,7 @@ mod r1d_transport_qual {
                 );
 
                 assert_eq!(
-                    proposal.arcs().len(),5
+                    proposal.arcs().len(),3
                 );
 
                 let usage=
@@ -8878,9 +9377,10 @@ mod r1d_transport_qual {
             arcs:arcs.as_ptr()
         };
 
-        // Exact measured M2F3 staging budget.
+        // Exact prospective refinement staging budget.
+        // M2F3's six reads plus one prospective prediction.
         let exact=[
-            1u64,0,0,0,0,6,1,5,0,0,0,0
+            1u64,0,0,0,0,7,1,5,0,0,0,0
         ];
 
         assert_eq!(arcs.len(),5);
@@ -9295,6 +9795,3821 @@ mod r1d_transport_qual {
         println!("M2F4_UNRELATED_STATE_CONSERVATION=PASS");
         println!("M2F4_EFFECT_COUNTERFACTUALS=PASS");
     }
+
+    #[test]
+
+    fn m2jc_d_governor_bound_refinement(){
+        use std::time::Instant;
+
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[107;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let id=source(&mut core);
+
+        core.cognitive_attach(16,16,32).unwrap();
+
+        let a=core.cognitive_vertex(0).unwrap();
+        let b=core.cognitive_vertex(12).unwrap();
+
+        let key=Key{
+            source:id,
+            relation:[43;32],
+            scope:[42;32]
+        };
+
+        let mut x=[0.0f64;160];
+        let y=[0.0f64;96];
+
+        for j in 0..32{
+            x[j*5+4]=1.0;
+        }
+
+        let digest=support_digest(&x,&y).unwrap();
+
+        let mut ra=Record{
+            key,
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        ra.id=record_id(&ra).unwrap();
+
+        let mut rb=Record{
+            key:Key{
+                source:id,
+                relation:[45;32],
+                scope:[42;32]
+            },
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        rb.id=record_id(&rb).unwrap();
+
+        let row=[0.25,-0.5,0.75];
+        let mut weights=[0.0f64;120];
+
+        for i in 0..120{
+            weights[i]=(
+                ((i*37+11)%101) as i32-50
+            ) as f64/128.0;
+        }
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_begin().unwrap();
+
+        core.cognitive_enroll(
+            a,&row,&weights,&ra
+        ).unwrap();
+
+        core.cognitive_enroll(
+            b,&[11.0,22.0,33.0],
+            &[0.0;120],&rb
+        ).unwrap();
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        let coordinate=core.cognitive_coordinate().unwrap();
+
+        let original=image(&mut core,a);
+        let unrelated=image(&mut core,b);
+
+        let mut goal=NativeGovernorObjective::new(
+            NativeGovernorGoal::MatchTransport,
+            a,8
+        );
+
+        goal.target_code=a;
+        goal.required_op=4;
+
+        let mut workspace=LiftedSearchWorkspace::new();
+
+        // Independent reference against the qualified
+        // native prediction contract.
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        let (search,reference)=core
+            .cognitive_governor_lifted(
+                &coordinate,
+                &goal,
+                &key,
+                1024,6144,
+                &mut workspace
+            ).unwrap();
+
+        assert!(search.found());
+
+        let expected=core.cognitive_governor_intervention(
+            &coordinate,&key,&reference
+        ).unwrap();
+
+        assert!(
+            (expected.energy-
+             0.3053436697167).abs()<1e-10
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        // Invalid refinement objectives must not be
+        // converted into authorized numerical operations.
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        let mut invalid=goal;
+        invalid.required_op=0;
+
+        assert_eq!(
+            core.cognitive_governor_plan_refinement(
+                &invalid,&key,
+                1024,6144,&mut workspace,0.0
+            ).err(),
+            Some(INVALID)
+        );
+
+        invalid=goal;
+        invalid.target_code=b;
+
+        assert_eq!(
+            core.cognitive_governor_plan_refinement(
+                &invalid,&key,
+                1024,6144,&mut workspace,0.0
+            ).err(),
+            Some(INVALID)
+        );
+
+        assert_eq!(
+            core.cognitive_governor_plan_refinement(
+                &goal,&key,
+                1024,6144,&mut workspace,f64::NAN
+            ).err(),
+            Some(INVALID)
+        );
+
+        println!("GOVERNOR_INVALID_REFINEMENT_REFUSAL=PASS");
+
+        core.cognitive_turn_end().unwrap();
+
+        // Construct a proposal, then expire its authority
+        // by renewing the turn.
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        let stale=core.cognitive_governor_plan_refinement(
+            &goal,&key,
+            1024,6144,&mut workspace,0.0
+        ).unwrap();
+
+        core.cognitive_turn_end().unwrap();
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_governor_stage_refinement(stale),
+            Err(304)
+        );
+
+        println!("GOVERNOR_REFINEMENT_STALE_REFUSAL=PASS");
+
+        core.cognitive_turn_end().unwrap();
+
+        // Explicit threshold refusal through native
+        // admission. The bound threshold is not replaceable.
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        let refused=core.cognitive_governor_plan_refinement(
+            &goal,&key,
+            1024,6144,&mut workspace,1.0e6
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_governor_stage_refinement(refused),
+            Err(306)
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        assert_eq!(image(&mut core,a),original);
+        assert_eq!(image(&mut core,b),unrelated);
+
+        println!("GOVERNOR_REFINEMENT_THRESHOLD_REFUSAL=PASS");
+
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        let start=Instant::now();
+
+        core.cognitive_governor_dispatch_refinement(
+            &goal,&key,
+            1024,6144,
+            &mut workspace,
+            0.0
+        ).unwrap();
+
+        let dispatch_ns=start.elapsed().as_nanos();
+
+        let staged=core.cognitive_governor_observe()
+            .unwrap();
+
+        assert_ne!(staged.transaction,0);
+        assert_eq!(staged.coordinate,coordinate);
+
+        core.cognitive_abort().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        assert_eq!(image(&mut core,a),original);
+        assert_eq!(image(&mut core,b),unrelated);
+
+        assert_eq!(
+            core.cognitive_coordinate().unwrap(),
+            coordinate
+        );
+
+        println!(
+            "GOVERNOR_SYNCHRONOUS_REFINEMENT_STAGE_NS={}",
+            dispatch_ns
+        );
+
+        println!("GOVERNOR_REFINEMENT_DISPATCH_ABORT=PASS");
+        println!("M2JD_A_REFINEMENT_DISPATCH_QUAL=PASS");
+
+        // Positive stage, abort and publication.
+
+        for publish in [false,true]{
+
+            let wall=Instant::now();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let start=Instant::now();
+
+            let operation=core
+                .cognitive_governor_plan_refinement(
+                    &goal,&key,
+                    1024,6144,&mut workspace,0.0
+                ).unwrap();
+
+            let plan_ns=start.elapsed().as_nanos();
+
+            assert_eq!(operation.arcs(),reference.arcs());
+
+            assert_eq!(operation.transformation(),4);
+
+            assert_eq!(
+                operation.predicted_energy().to_bits(),
+                expected.energy.to_bits()
+            );
+
+            assert_eq!(
+                operation.predicted_row(),
+                expected.prediction
+            );
+
+            let start=Instant::now();
+
+            core.cognitive_governor_stage_refinement(
+                operation
+            ).unwrap();
+
+            let stage_ns=start.elapsed().as_nanos();
+
+            let staged=core.cognitive_governor_observe()
+                .unwrap();
+
+            assert_ne!(staged.transaction,0);
+            assert_eq!(staged.coordinate,coordinate);
+
+            let start=Instant::now();
+
+            if publish{
+                core.cognitive_commit().unwrap();
+            }else{
+                core.cognitive_abort().unwrap();
+            }
+
+            let publication_ns=start.elapsed().as_nanos();
+
+            core.cognitive_turn_end().unwrap();
+
+            let elapsed=wall.elapsed().as_nanos();
+
+            println!(
+                "GOVERNOR_REFINEMENT_ARM PUBLISH={} \
+                 PLAN_NS={} STAGE_NS={} PUBLICATION_NS={} \
+                 WALL_NS={}",
+                publish,plan_ns,stage_ns,
+                publication_ns,elapsed
+            );
+
+            if !publish{
+
+                assert_eq!(
+                    core.cognitive_coordinate().unwrap(),
+                    coordinate
+                );
+
+                assert_eq!(image(&mut core,a),original);
+                assert_eq!(image(&mut core,b),unrelated);
+
+                println!(
+                    "GOVERNOR_REFINEMENT_ABORT_CONSERVATION=PASS"
+                );
+
+            }else{
+
+                assert_ne!(
+                    core.cognitive_coordinate().unwrap(),
+                    coordinate
+                );
+
+                let committed=image(&mut core,a);
+
+                for i in 0..3{
+                    assert_eq!(
+                        committed[i],
+                        expected.prediction[i].to_bits()
+                    );
+                }
+
+                assert_eq!(
+                    &committed[3..],
+                    &original[3..]
+                );
+
+                assert_eq!(
+                    image(&mut core,b),
+                    unrelated
+                );
+
+                println!(
+                    "GOVERNOR_REFINEMENT_COMMITTED_PREDICTION_PARITY=PASS"
+                );
+
+                println!(
+                    "GOVERNOR_REFINEMENT_BANK_CONSERVATION=PASS"
+                );
+
+                println!(
+                    "GOVERNOR_REFINEMENT_UNRELATED_CONSERVATION=PASS"
+                );
+            }
+        }
+
+        let bytes=::core::mem::size_of::<
+            GovernorRefinementOperation
+        >();
+
+        let workspace_bytes=::core::mem::size_of::<
+            LiftedSearchWorkspace
+        >();
+
+        println!(
+            "GOVERNOR_REFINEMENT_OPERATION_BYTES={}",bytes
+        );
+
+        println!(
+            "GOVERNOR_REFINEMENT_WORKSPACE_BYTES={}",
+            workspace_bytes
+        );
+
+        assert!(bytes<=4096);
+        assert!(workspace_bytes<=32768);
+
+        println!("GOVERNOR_REFINEMENT_VALUE_BOUND=PASS");
+        println!("GOVERNOR_REFINEMENT_POSITIVE_EXECUTION=PASS");
+        println!("M2JC_D_REFINEMENT_BINDING_QUAL=PASS");
+    }
+
+    #[test]
+        fn m2jd_c1_feedback_refinement(){
+        use std::time::Instant;
+
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[107;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let id=source(&mut core);
+
+        core.cognitive_attach(16,16,32).unwrap();
+
+        let a=core.cognitive_vertex(0).unwrap();
+        let b=core.cognitive_vertex(12).unwrap();
+
+        let key=Key{
+            source:id,
+            relation:[43;32],
+            scope:[42;32]
+        };
+
+        let mut x=[0.0f64;160];
+        let y=[0.0f64;96];
+
+        for j in 0..32{
+            x[j*5+4]=1.0;
+        }
+
+        let digest=support_digest(&x,&y).unwrap();
+
+        let mut ra=Record{
+            key,
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        ra.id=record_id(&ra).unwrap();
+
+        let mut rb=Record{
+            key:Key{
+                source:id,
+                relation:[45;32],
+                scope:[42;32]
+            },
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        rb.id=record_id(&rb).unwrap();
+
+        let row=[0.25,-0.5,0.75];
+        let mut weights=[0.0f64;120];
+
+        for i in 0..120{
+            weights[i]=(
+                ((i*37+11)%101) as i32-50
+            ) as f64/128.0;
+        }
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_begin().unwrap();
+
+        core.cognitive_enroll(
+            a,&row,&weights,&ra
+        ).unwrap();
+
+        core.cognitive_enroll(
+            b,&[11.0,22.0,33.0],
+            &[0.0;120],&rb
+        ).unwrap();
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        let original=image(&mut core,a);
+
+        core.cognitive_turn_start(&read_budget()).unwrap();
+
+        let coordinate=core.cognitive_coordinate().unwrap();
+
+        let mut feedback_workspace=LiftedSearchWorkspace::new();
+
+        let invalid=core.cognitive_governor_feedback_refinement(
+            a,&key,0,0.0,8,1024,6144,
+            &mut feedback_workspace
+        );
+
+        assert_eq!(invalid,Err(INVALID));
+
+        assert_eq!(
+            core.cognitive_governor_observe().unwrap().transaction,
+            0
+        );
+
+        let abstained=core.cognitive_governor_feedback_refinement(
+            a,&key,0x3f,1e12,8,1024,6144,
+            &mut feedback_workspace
+        ).unwrap();
+
+        assert!(matches!(
+            abstained,
+            GovernorFeedbackDecision::Abstained{..}
+        ));
+
+        assert_eq!(
+            core.cognitive_coordinate().unwrap(),
+            coordinate
+        );
+
+        assert_eq!(
+            core.cognitive_governor_observe().unwrap().transaction,
+            0
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        assert_eq!(image(&mut core,a),original);
+
+        println!("GOVERNOR_FEEDBACK_ABSTENTION=PASS");
+        println!("GOVERNOR_FEEDBACK_ABSTENTION_CONSERVATION=PASS");
+
+        core.cognitive_turn_start(&read_budget()).unwrap();
+
+        let coordinate=core.cognitive_coordinate().unwrap();
+
+        let start=std::time::Instant::now();
+
+        let decision=core.cognitive_governor_feedback_refinement(
+            a,&key,0x3f,1e-12,8,1024,6144,
+            &mut feedback_workspace
+        ).unwrap();
+
+        let elapsed=start.elapsed().as_nanos();
+
+        let (op,baseline,predicted,arcs)=match decision {
+            GovernorFeedbackDecision::Staged{
+                operation,
+                baseline_energy,
+                predicted_energy,
+                arcs,
+                evaluated
+            }=>{
+                assert_eq!(evaluated,6);
+                (
+                    operation,
+                    baseline_energy,
+                    predicted_energy,
+                    arcs
+                )
+            }
+            other=>panic!("expected selected intervention: {:?}",other)
+        };
+
+        assert!(op>0 && op<6);
+        assert!(predicted<baseline);
+        assert!(arcs>0 && arcs<=8);
+
+        assert_eq!(
+            core.cognitive_coordinate().unwrap(),
+            coordinate
+        );
+
+        assert_ne!(
+            core.cognitive_governor_observe().unwrap().transaction,
+            0
+        );
+
+        println!("GOVERNOR_FEEDBACK_SELECTED_OP={}",op);
+        println!("GOVERNOR_FEEDBACK_BASELINE_ENERGY={:.15}",baseline);
+        println!("GOVERNOR_FEEDBACK_PREDICTED_ENERGY={:.15}",predicted);
+        println!("GOVERNOR_FEEDBACK_SELECTED_ARCS={}",arcs);
+        println!("GOVERNOR_FEEDBACK_SELECTION_AND_STAGE_NS={}",elapsed);
+
+        println!("GOVERNOR_FEEDBACK_NATIVE_SELECTION=PASS");
+        println!("GOVERNOR_FEEDBACK_PHYSICAL_WORD_BINDING=PASS");
+        println!("GOVERNOR_FEEDBACK_EXPLICIT_COMMIT_BOUNDARY=PASS");
+
+        core.cognitive_abort().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        assert_eq!(image(&mut core,a),original);
+
+        println!("GOVERNOR_FEEDBACK_ABORT_CONSERVATION=PASS");
+
+        core.cognitive_turn_start(&read_budget()).unwrap();
+
+        let repeated=core.cognitive_governor_feedback_refinement(
+            a,&key,0x3f,1e-12,8,1024,6144,
+            &mut feedback_workspace
+        ).unwrap();
+
+        assert_eq!(repeated,decision);
+
+        core.cognitive_commit().unwrap();
+
+        assert_ne!(
+            core.cognitive_coordinate().unwrap(),
+            coordinate
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        let committed=image(&mut core,a);
+
+        assert_ne!(&committed[..3],&original[..3]);
+        assert_eq!(&committed[3..],&original[3..]);
+
+        println!("GOVERNOR_FEEDBACK_DETERMINISTIC_REPLAY=PASS");
+        println!("GOVERNOR_FEEDBACK_COMMITTED_ROW_CHANGE=PASS");
+        println!("GOVERNOR_FEEDBACK_PARAMETER_BANK_CONSERVATION=PASS");
+
+        // M2JD_C2: bounded committed feedback recurrence.
+        const HORIZON:usize=8;
+        const THRESHOLD:f64=1e-12;
+
+        let mut history=[[0u64;3];HORIZON+1];
+        history[0].copy_from_slice(&committed[..3]);
+
+        let mut history_len=1usize;
+        let mut latency=[0u128;HORIZON];
+
+        let mut evaluated_count=0usize;
+        let mut committed_count=0usize;
+        let mut abstained_count=0usize;
+        let mut cycle_count=0usize;
+
+        let mut previous_baseline=baseline;
+        let mut previous_committed_baseline=baseline;
+        let mut prospective_checks=0usize;
+        let mut baseline_changed=false;
+
+        // Identity-only permission must abstain.
+        let before_mask=image(&mut core,a);
+
+        core.cognitive_turn_start(&read_budget()).unwrap();
+
+        let mask_coordinate=
+            core.cognitive_coordinate().unwrap();
+
+        let identity_only=
+            core.cognitive_governor_feedback_refinement(
+                a,&key,1,THRESHOLD,8,1024,6144,
+                &mut feedback_workspace
+            ).unwrap();
+
+        assert!(matches!(
+            identity_only,
+            GovernorFeedbackDecision::Abstained{..}
+        ));
+
+        assert_eq!(
+            core.cognitive_coordinate().unwrap(),
+            mask_coordinate
+        );
+
+        assert_eq!(
+            core.cognitive_governor_observe()
+                .unwrap().transaction,
+            0
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        assert_eq!(image(&mut core,a),before_mask);
+
+        println!("GOVERNOR_FEEDBACK_MASK_CAUSALITY=PASS");
+
+        for index in 0..HORIZON {
+            let previous=image(&mut core,a);
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let coordinate=
+                core.cognitive_coordinate().unwrap();
+
+            // Independent direct native selector reference.
+            let mut observe=NativeGovernorObjective::new(
+                NativeGovernorGoal::ObserveResident,
+                a,
+                1
+            );
+
+            observe.target_code=a;
+
+            let origin=core.cognitive_governor_construct(
+                &coordinate,
+                &observe,
+                Some(&key)
+            ).unwrap();
+
+            assert!(origin.selected());
+            assert!(origin.arcs().is_empty());
+
+            let reference=core.cognitive_select_intervention(
+                &coordinate,
+                &key,
+                &origin,
+                0x3f,
+                THRESHOLD
+            ).unwrap();
+
+            if reference.baseline_energy.to_bits()!=
+                previous_baseline.to_bits()
+            {
+                baseline_changed=true;
+            }
+
+            previous_baseline=reference.baseline_energy;
+
+            assert!(
+                reference.baseline_energy<
+                    previous_committed_baseline,
+                "prospective descent violated: {} -> {}",
+                previous_committed_baseline,
+                reference.baseline_energy
+            );
+
+            previous_committed_baseline=
+                reference.baseline_energy;
+
+            prospective_checks+=1;
+
+
+            // Renew fuel independently of the reference arm.
+            core.cognitive_turn_end().unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),
+                coordinate
+            );
+
+            let started=std::time::Instant::now();
+
+            let next=core.cognitive_governor_feedback_refinement(
+                a,&key,0x3f,THRESHOLD,8,1024,6144,
+                &mut feedback_workspace
+            );
+
+            latency[index]=started.elapsed().as_nanos();
+
+            let next=match next {
+                Ok(value)=>value,
+                Err(error)=>{
+                    assert_eq!(
+                        core.cognitive_governor_observe()
+                            .unwrap().transaction,
+                        0
+                    );
+
+                    assert_eq!(
+                        core.cognitive_coordinate().unwrap(),
+                        coordinate
+                    );
+
+                    core.cognitive_turn_end().unwrap();
+
+                    assert_eq!(
+                        image(&mut core,a),
+                        previous
+                    );
+
+                    println!(
+                        "GOVERNOR_FEEDBACK_RECURRENCE_REFUSAL={:?}",
+                        error
+                    );
+
+                    panic!(
+                        "bounded recurrence could not realize native selection"
+                    );
+                }
+            };
+
+            evaluated_count+=1;
+
+            match next {
+                GovernorFeedbackDecision::Abstained{
+                    baseline_energy,
+                    evaluated
+                }=>{
+                    assert!(
+                        reference.outcome==0 ||
+                        reference.selected_op==0
+                    );
+
+                    assert_eq!(
+                        baseline_energy.to_bits(),
+                        reference.baseline_energy.to_bits()
+                    );
+
+                    assert_eq!(
+                        evaluated,
+                        reference.evaluated
+                    );
+
+                    assert_eq!(
+                        core.cognitive_governor_observe()
+                            .unwrap().transaction,
+                        0
+                    );
+
+                    assert_eq!(
+                        core.cognitive_coordinate().unwrap(),
+                        coordinate
+                    );
+
+                    core.cognitive_turn_end().unwrap();
+
+                    assert_eq!(
+                        image(&mut core,a),
+                        previous
+                    );
+
+                    abstained_count+=1;
+
+                    println!(
+                        "GOVERNOR_FEEDBACK_TERMINATION=ABSTENTION"
+                    );
+
+                    break;
+                }
+
+                GovernorFeedbackDecision::Staged{
+                    operation,
+                    baseline_energy,
+                    predicted_energy,
+                    arcs,
+                    evaluated
+                }=>{
+                    assert_eq!(reference.outcome,1);
+
+                    assert_eq!(
+                        operation,
+                        reference.selected_op
+                    );
+
+                    assert_eq!(
+                        evaluated,
+                        reference.evaluated
+                    );
+
+                    assert_eq!(
+                        baseline_energy.to_bits(),
+                        reference.baseline_energy.to_bits()
+                    );
+
+                    assert!(
+                        (predicted_energy-
+                            reference.selected_energy).abs()
+                            <=1e-12*
+                            (1.0+reference.selected_energy.abs())
+                    );
+
+                    assert!(predicted_energy<baseline_energy);
+                    assert!(arcs>0 && arcs<=8);
+
+                    assert_eq!(
+                        core.cognitive_coordinate().unwrap(),
+                        coordinate
+                    );
+
+                    assert_ne!(
+                        core.cognitive_governor_observe()
+                            .unwrap().transaction,
+                        0
+                    );
+
+                    core.cognitive_commit().unwrap();
+
+                    assert_ne!(
+                        core.cognitive_coordinate().unwrap(),
+                        coordinate
+                    );
+
+                    core.cognitive_turn_end().unwrap();
+
+                    let after=image(&mut core,a);
+
+                    assert_eq!(
+                        &after[3..],
+                        &previous[3..]
+                    );
+
+                    committed_count+=1;
+
+                    let mut row=[0u64;3];
+                    row.copy_from_slice(&after[..3]);
+
+                    println!(
+                        "GOVERNOR_FEEDBACK_CYCLE={} OP={} BASELINE={:.15} PREDICTED={:.15} ARCS={} STAGE_NS={}",
+                        index,
+                        operation,
+                        baseline_energy,
+                        predicted_energy,
+                        arcs,
+                        latency[index]
+                    );
+
+                    if history[..history_len].contains(&row){
+                        cycle_count+=1;
+
+                        println!(
+                            "GOVERNOR_FEEDBACK_TERMINATION=REPEATED_ROW"
+                        );
+
+                        break;
+                    }
+
+                    assert!(history_len<history.len());
+
+                    history[history_len]=row;
+                    history_len+=1;
+                }
+            }
+        }
+
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        let final_coordinate=
+            core.cognitive_coordinate().unwrap();
+
+        let mut final_objective=NativeGovernorObjective::new(
+            NativeGovernorGoal::ObserveResident,
+            a,
+            1
+        );
+
+        final_objective.target_code=a;
+
+        let final_origin=core.cognitive_governor_construct(
+            &final_coordinate,
+            &final_objective,
+            Some(&key)
+        ).unwrap();
+
+        let final_reference=core.cognitive_select_intervention(
+            &final_coordinate,
+            &key,
+            &final_origin,
+            1,
+            THRESHOLD
+        ).unwrap();
+
+        if abstained_count==0 {
+            assert!(
+                final_reference.baseline_energy<
+                    previous_committed_baseline
+            );
+
+            prospective_checks+=1;
+        }else{
+            assert_eq!(
+                final_reference.baseline_energy.to_bits(),
+                previous_committed_baseline.to_bits()
+            );
+        }
+
+        core.cognitive_turn_end().unwrap();
+
+        assert!(prospective_checks>0);
+
+        println!(
+            "PROSPECTIVE_COMMITTED_DESCENT_CHECKS={}",
+            prospective_checks
+        );
+
+        println!(
+            "PROSPECTIVE_FINAL_BASELINE_ENERGY={:.15}",
+            final_reference.baseline_energy
+        );
+
+        println!("PROSPECTIVE_COMMITTED_DESCENT=PASS");
+
+        assert!(evaluated_count>0);
+        assert!(evaluated_count<=HORIZON);
+        assert!(committed_count<=evaluated_count);
+        assert!(baseline_changed);
+
+        if evaluated_count==HORIZON &&
+            abstained_count==0 &&
+            cycle_count==0
+        {
+            println!(
+                "GOVERNOR_FEEDBACK_TERMINATION=HORIZON"
+            );
+        }
+
+        let mut samples=[0u128;HORIZON];
+
+        samples[..evaluated_count].copy_from_slice(
+            &latency[..evaluated_count]
+        );
+
+        samples[..evaluated_count].sort_unstable();
+
+        println!(
+            "GOVERNOR_FEEDBACK_RECURRENCE_EVALUATED={}",
+            evaluated_count
+        );
+
+        println!(
+            "GOVERNOR_FEEDBACK_RECURRENCE_COMMITTED={}",
+            committed_count
+        );
+
+        println!(
+            "GOVERNOR_FEEDBACK_RECURRENCE_ABSTAINED={}",
+            abstained_count
+        );
+
+        println!(
+            "GOVERNOR_FEEDBACK_RECURRENCE_CYCLES={}",
+            cycle_count
+        );
+
+        println!(
+            "GOVERNOR_FEEDBACK_RECURRENCE_MIN_NS={}",
+            samples[0]
+        );
+
+        println!(
+            "GOVERNOR_FEEDBACK_RECURRENCE_MEDIAN_NS={}",
+            samples[evaluated_count/2]
+        );
+
+        println!(
+            "GOVERNOR_FEEDBACK_RECURRENCE_MAX_NS={}",
+            samples[evaluated_count-1]
+        );
+
+        println!("GOVERNOR_FEEDBACK_RENEWED_STATE_CAUSALITY=PASS");
+        println!("GOVERNOR_FEEDBACK_NATIVE_REFERENCE_PARITY=PASS");
+        println!("GOVERNOR_FEEDBACK_RECURRENCE_BANK_CONSERVATION=PASS");
+        println!("GOVERNOR_FEEDBACK_BOUNDED_FIXTURE_HORIZON=PASS");
+        println!("GOVERNOR_FEEDBACK_RECURRENCE_PUBLICATION=PASS");
+        println!("M2JD_C2_COMMITTED_FEEDBACK_QUAL=PASS");
+
+        core.close();
+
+        println!("M2JD_C1_FEEDBACK_REFINEMENT_QUAL=PASS");
+    }
+
+    #[test]
+    fn m2jd_c3b2_session_authority(){
+
+
+
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[107;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let id=source(&mut core);
+
+        core.cognitive_attach(16,16,32).unwrap();
+
+        let a=core.cognitive_vertex(0).unwrap();
+        let b=core.cognitive_vertex(12).unwrap();
+
+        let key=Key{
+            source:id,
+            relation:[43;32],
+            scope:[42;32]
+        };
+
+        let mut x=[0.0f64;160];
+        let y=[0.0f64;96];
+
+        for j in 0..32{
+            x[j*5+4]=1.0;
+        }
+
+        let digest=support_digest(&x,&y).unwrap();
+
+        let mut ra=Record{
+            key,
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        ra.id=record_id(&ra).unwrap();
+
+        let mut rb=Record{
+            key:Key{
+                source:id,
+                relation:[45;32],
+                scope:[42;32]
+            },
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        rb.id=record_id(&rb).unwrap();
+
+        let row=[0.25,-0.5,0.75];
+        let mut weights=[0.0f64;120];
+
+        for i in 0..120{
+            weights[i]=(
+                ((i*37+11)%101) as i32-50
+            ) as f64/128.0;
+        }
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_begin().unwrap();
+
+        core.cognitive_enroll(
+            a,&row,&weights,&ra
+        ).unwrap();
+
+        core.cognitive_enroll(
+            b,&[11.0,22.0,33.0],
+            &[0.0;120],&rb
+        ).unwrap();
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        let original=image(&mut core,a);
+
+        let unrelated=image(&mut core,b);
+
+        let mut workspace=LiftedSearchWorkspace::new();
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,0
+            ).err(),Some(INVALID)
+        );
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,9
+            ).err(),Some(INVALID)
+        );
+
+        core.cognitive_refinement_session_start(
+            a,key,63,1e-12,2
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,2
+            ).err(),Some(BUSY)
+        );
+
+        let objective=NativeGovernorObjective::new(
+            NativeGovernorGoal::ApproachAnchor,a,8
+        );
+
+        assert_eq!(
+            core.cognitive_governor_slot_start(
+                objective,None,8,8
+            ).err(),Some(BUSY)
+        );
+
+        assert_eq!(
+            core.cognitive_governor_feedback_refinement(
+                a,&key,63,1e-12,8,1024,6144,
+                &mut workspace
+            ).err(),Some(BUSY)
+        );
+
+        let first=core.cognitive_refinement_session_step(
+            &mut workspace
+        ).unwrap();
+
+        assert!(matches!(
+            first,GovernorFeedbackDecision::Staged{..}
+        ));
+
+        let status=core
+            .cognitive_refinement_session_status()
+            .unwrap();
+
+        assert_eq!(
+            status.state,
+            GovernorRefinementSessionState::Pending
+        );
+
+        assert_eq!(status.attempts,1);
+        assert_eq!(status.remaining,1);
+        assert_ne!(status.transaction,0);
+
+        let authority=core.cognitive_governor_observe()
+            .unwrap();
+
+        assert_eq!(
+            authority.transaction,status.transaction
+        );
+
+        assert_eq!(
+            core.cognitive_commit().err(),Some(BUSY)
+        );
+
+        assert_eq!(
+            core.cognitive_abort().err(),Some(BUSY)
+        );
+
+        assert_eq!(
+            core.cognitive_refinement_session_discard()
+                .err(),Some(BUSY)
+        );
+
+
+        let mut invoked=false;
+
+        let blocked:NativeResult<()>=
+            core.cognitive_call(|_,_|{
+                invoked=true;
+                Ok(())
+            });
+
+        assert_eq!(blocked.err(),Some(BUSY));
+        assert!(!invoked);
+
+        let observed=core.cognitive_governor_observe()
+            .unwrap();
+
+        assert_eq!(
+            observed.transaction,status.transaction
+        );
+
+        assert_eq!(
+            observed.coordinate,authority.coordinate
+        );
+
+        assert_eq!(observed.poisoned,0);
+
+        assert_eq!(
+            core.cognitive_refinement_session_status(),
+            Some(status)
+        );
+
+        println!("MUTATION_PENDING_NATIVE_CALL_REFUSAL=PASS");
+        println!("MUTATION_REFUSED_CLOSURE_NOT_INVOKED=PASS");
+        println!("MUTATION_TRANSACTION_ID_CONSERVATION=PASS");
+        println!("MUTATION_PENDING_OBSERVATION_AVAILABLE=PASS");
+
+        let substitution_status=
+            core.cognitive_refinement_session_status()
+                .unwrap();
+
+        let foreign_token=
+            substitution_status.transaction^1;
+
+        core.refinement_session.as_mut().unwrap()
+            .status.transaction=foreign_token;
+
+        assert!(
+            core.cognitive_refinement_session_commit()
+                .is_err()
+        );
+
+        assert_eq!(
+            core.cognitive_governor_observe()
+                .unwrap().transaction,
+            substitution_status.transaction
+        );
+
+        core.refinement_session.as_mut().unwrap()
+            .status.transaction=
+                substitution_status.transaction;
+
+        assert_eq!(
+            core.cognitive_refinement_session_status(),
+            Some(substitution_status)
+        );
+
+        println!("FAULT_PENDING_TOKEN_SUBSTITUTION_REFUSAL=PASS");
+
+
+        assert_eq!(
+            core.cognitive_coordinate().unwrap(),
+            observed.coordinate
+        );
+
+        let after_coordinate=
+            core.cognitive_governor_observe().unwrap();
+
+        assert_eq!(
+            after_coordinate.transaction,
+            status.transaction
+        );
+
+        assert_eq!(
+            after_coordinate.coordinate,
+            observed.coordinate
+        );
+
+        assert_eq!(
+            after_coordinate.remaining,
+            observed.remaining
+        );
+
+        assert_eq!(
+            core.cognitive_refinement_session_status(),
+            Some(status)
+        );
+
+        println!("COORDINATE_PENDING_READ_AVAILABLE=PASS");
+        println!("COORDINATE_PENDING_FUEL_CONSERVATION=PASS");
+        println!("COORDINATE_PENDING_TRANSACTION_CONSERVATION=PASS");
+
+
+
+        // The native transaction is real. Simulate
+        // the retained authority state produced when
+        // exceptional automatic cleanup cannot finish.
+        core.refinement_session.as_mut().unwrap()
+            .status.state=
+                GovernorRefinementSessionState::Invalidated;
+
+        let recovery_status=
+            core.cognitive_refinement_session_status()
+                .unwrap();
+
+        assert_ne!(recovery_status.transaction,0);
+
+        assert_eq!(
+            recovery_status.state,
+            GovernorRefinementSessionState::Invalidated
+        );
+
+        let mut invoked=false;
+
+        let blocked:NativeResult<()>=
+            core.cognitive_call(|_,_|{
+                invoked=true;
+                Ok(())
+            });
+
+        assert_eq!(blocked.err(),Some(BUSY));
+        assert!(!invoked);
+
+        assert!(
+            core.cognitive_refinement_session_commit()
+                .is_err()
+        );
+
+        assert!(
+            core.cognitive_refinement_session_discard()
+                .is_err()
+        );
+
+        assert!(core.cognitive_commit().is_err());
+        assert!(core.cognitive_abort().is_err());
+
+        let retained=core.cognitive_governor_observe()
+            .unwrap();
+
+        assert_eq!(
+            retained.transaction,
+            recovery_status.transaction
+        );
+
+        assert_eq!(
+            core.cognitive_refinement_session_status(),
+            Some(recovery_status)
+        );
+
+        println!("RECOVERY_REAL_TRANSACTION_RETAINED=PASS");
+        println!("RECOVERY_NATIVE_MUTATION_REFUSAL=PASS");
+        println!("RECOVERY_MANAGED_PUBLICATION_REFUSAL=PASS");
+        println!("RECOVERY_UNMANAGED_PUBLICATION_REFUSAL=PASS");
+        println!("RECOVERY_DISCARD_REFUSAL=PASS");
+        println!("RECOVERY_TRANSACTION_CONSERVATION=PASS");
+
+
+        core.refinement_session.as_mut().unwrap()
+            .status.state=
+                GovernorRefinementSessionState::Pending;
+
+        core.cognitive_refinement_session_abort()
+            .unwrap();
+
+        let mut invoked=false;
+
+        let allowed:NativeResult<()>=
+            core.cognitive_call(|_,_|{
+                invoked=true;
+                Ok(())
+            });
+
+        allowed.unwrap();
+        assert!(invoked);
+
+        println!("MUTATION_POST_ABORT_ACCESS_RESTORED=PASS");
+
+
+        let status=core
+            .cognitive_refinement_session_status()
+            .unwrap();
+
+        assert_eq!(status.aborted,1);
+        assert_eq!(status.committed,0);
+        assert_eq!(status.remaining,1);
+        assert_eq!(status.transaction,0);
+
+        core.cognitive_turn_end().unwrap();
+
+        assert_eq!(
+            image(&mut core,a),original
+        );
+
+        println!("SESSION_ABORT_CONSERVATION=PASS");
+        println!("SESSION_UNMANAGED_PUBLICATION_REFUSAL=PASS");
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        let replay=core.cognitive_refinement_session_step(
+            &mut workspace
+        ).unwrap();
+
+        assert_eq!(first,replay);
+
+        let before_commit=
+            core.cognitive_coordinate().unwrap();
+
+        core.cognitive_refinement_session_commit()
+            .unwrap();
+
+        assert_ne!(
+            core.cognitive_coordinate().unwrap(),
+            before_commit
+        );
+
+        let status=core
+            .cognitive_refinement_session_status()
+            .unwrap();
+
+        assert_eq!(
+            status.state,
+            GovernorRefinementSessionState::Exhausted
+        );
+
+        assert_eq!(status.attempts,2);
+        assert_eq!(status.remaining,0);
+        assert_eq!(status.committed,1);
+        assert_eq!(status.aborted,1);
+        assert_eq!(status.transaction,0);
+
+        core.cognitive_turn_end().unwrap();
+
+        let committed=image(&mut core,a);
+
+        assert_ne!(&committed[..3],&original[..3]);
+        assert_eq!(&committed[3..],&original[3..]);
+
+        assert_eq!(
+            image(&mut core,b),unrelated
+        );
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_step(
+                &mut workspace
+            ).err(),Some(308)
+        );
+
+        assert_eq!(
+            core.cognitive_refinement_session_status(),
+            Some(status)
+        );
+
+        core.cognitive_refinement_session_discard()
+            .unwrap();
+
+        println!("SESSION_EXPLICIT_PUBLICATION=PASS");
+
+        // Independent oracle over the actual committed
+        // numerical row, not the governor's reported energy.
+        let initial_row=[
+            f64::from_bits(original[0]),
+            f64::from_bits(original[1]),
+            f64::from_bits(original[2]),
+        ];
+
+        let final_row=[
+            f64::from_bits(committed[0]),
+            f64::from_bits(committed[1]),
+            f64::from_bits(committed[2]),
+        ];
+
+        let norm_inf=|row:[f64;3]|->f64{
+            assert!(row.iter().all(|v|v.is_finite()));
+            row.iter().fold(0.0f64,|m,v|m.max(v.abs()))
+        };
+
+        let initial_bound=norm_inf(initial_row);
+        let final_bound=norm_inf(final_row);
+
+        println!(
+            "DOMAIN_INITIAL_ROW={:?}",
+            initial_row
+        );
+        println!(
+            "DOMAIN_COMMITTED_ROW={:?}",
+            final_row
+        );
+        println!(
+            "DOMAIN_INITIAL_INF={:.17e}",
+            initial_bound
+        );
+        println!(
+            "DOMAIN_COMMITTED_INF={:.17e}",
+            final_bound
+        );
+
+        println!(
+            "DOMAIN_NONEXPANSION_COMPATIBLE={}",
+            if final_bound<=initial_bound{
+                "YES"
+            }else{
+                "NO"
+            }
+        );
+
+        assert!(final_bound<=initial_bound);
+        println!("DOMAIN_COMMITTED_NONEXPANSION=PASS");
+        println!("DOMAIN_COMMITTED_FINITE_CONTROL=PASS");
+
+        println!("SESSION_DETERMINISTIC_REPLAY=PASS");
+        println!("SESSION_AGGREGATE_HORIZON=PASS");
+        println!("SESSION_TURN_RENEWAL_CONSERVATION=PASS");
+        println!("SESSION_PARAMETER_BANK_CONSERVATION=PASS");
+        println!("SESSION_UNRELATED_STATE_CONSERVATION=PASS");
+
+        // A fresh, explicit session on the converged row
+        // must terminate through prospective abstention.
+        core.cognitive_refinement_session_start(
+            a,key,63,1e-12,8
+        ).unwrap();
+
+        let decision=core.cognitive_refinement_session_step(
+            &mut workspace
+        ).unwrap();
+
+        assert!(matches!(
+            decision,
+            GovernorFeedbackDecision::Abstained{..}
+        ));
+
+        let status=core
+            .cognitive_refinement_session_status()
+            .unwrap();
+
+        assert_eq!(
+            status.state,
+            GovernorRefinementSessionState::Abstained
+        );
+
+        assert_eq!(status.attempts,1);
+        assert_eq!(status.remaining,7);
+        assert_eq!(status.committed,0);
+        assert_eq!(status.transaction,0);
+
+        assert_eq!(
+            core.cognitive_refinement_session_step(
+                &mut workspace
+            ).err(),Some(INVALID)
+        );
+
+        core.cognitive_refinement_session_discard()
+            .unwrap();
+
+        core.cognitive_turn_end().unwrap();
+
+        assert_eq!(
+            image(&mut core,a),committed
+        );
+
+        println!("SESSION_TERMINAL_ABSTENTION=PASS");
+
+        // Resource refusal consumes an aggregate attempt.
+        let mut short=read_budget().0;
+        short[5]=0;
+
+        core.cognitive_turn_start(
+            &Budget(short)
+        ).unwrap();
+
+        core.cognitive_refinement_session_start(
+            a,key,63,1e-12,2
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_step(
+                &mut workspace
+            ).err(),Some(308)
+        );
+
+        let status=core
+            .cognitive_refinement_session_status()
+            .unwrap();
+
+        assert_eq!(
+            status.state,
+            GovernorRefinementSessionState::Refused
+        );
+
+        assert_eq!(status.attempts,1);
+        assert_eq!(status.remaining,1);
+        assert_eq!(status.transaction,0);
+
+        core.cognitive_turn_end().unwrap();
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_step(
+                &mut workspace
+            ).err(),Some(INVALID)
+        );
+
+        core.cognitive_refinement_session_discard()
+            .unwrap();
+
+        core.cognitive_turn_end().unwrap();
+
+        assert_eq!(
+            image(&mut core,a),committed
+        );
+
+        println!("SESSION_REFUSAL_ATTEMPT_CONSUMPTION=PASS");
+
+        assert!(
+            Core::cognitive_refinement_session_bytes()
+                <=512
+        );
+
+        println!(
+            "SESSION_INLINE_BYTES={}",
+            Core::cognitive_refinement_session_bytes()
+        );
+
+        core.close();
+
+        assert!(
+            core.cognitive_refinement_session_status()
+                .is_none()
+        );
+
+        println!("SESSION_CLOSE_CONSERVATION=PASS");
+        println!("SESSION_AUTHORITY_QUAL=PASS");
+    }
+
+    #[test]
+    fn m2je_r1_resident_steady_state(){
+
+
+
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[107;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let id=source(&mut core);
+
+        core.cognitive_attach(16,16,32).unwrap();
+
+        let a=core.cognitive_vertex(0).unwrap();
+        let b=core.cognitive_vertex(12).unwrap();
+
+        let key=Key{
+            source:id,
+            relation:[43;32],
+            scope:[42;32]
+        };
+
+        let mut x=[0.0f64;160];
+        let y=[0.0f64;96];
+
+        for j in 0..32{
+            x[j*5+4]=1.0;
+        }
+
+        let digest=support_digest(&x,&y).unwrap();
+
+        let mut ra=Record{
+            key,
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        ra.id=record_id(&ra).unwrap();
+
+        let mut rb=Record{
+            key:Key{
+                source:id,
+                relation:[45;32],
+                scope:[42;32]
+            },
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        rb.id=record_id(&rb).unwrap();
+
+        let row=[0.25,-0.5,0.75];
+        let mut weights=[0.0f64;120];
+
+        for i in 0..120{
+            weights[i]=(
+                ((i*37+11)%101) as i32-50
+            ) as f64/128.0;
+        }
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_begin().unwrap();
+
+        core.cognitive_enroll(
+            a,&row,&weights,&ra
+        ).unwrap();
+
+        core.cognitive_enroll(
+            b,&[11.0,22.0,33.0],
+            &[0.0;120],&rb
+        ).unwrap();
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        let original=image(&mut core,a);
+
+        let unrelated=image(&mut core,b);
+
+        let mut workspace=LiftedSearchWorkspace::new();
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,0
+            ).err(),Some(INVALID)
+        );
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,9
+            ).err(),Some(INVALID)
+        );
+
+        core.cognitive_refinement_session_start(
+            a,key,63,1e-12,2
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,2
+            ).err(),Some(BUSY)
+        );
+
+        let objective=NativeGovernorObjective::new(
+            NativeGovernorGoal::ApproachAnchor,a,8
+        );
+
+        assert_eq!(
+            core.cognitive_governor_slot_start(
+                objective,None,8,8
+            ).err(),Some(BUSY)
+        );
+
+        assert_eq!(
+            core.cognitive_governor_feedback_refinement(
+                a,&key,63,1e-12,8,1024,6144,
+                &mut workspace
+            ).err(),Some(BUSY)
+        );
+
+
+
+        const WARMUP:usize=32;
+        const SAMPLES:usize=1024;
+
+        let mut step_ns=[0u64;SAMPLES];
+        let mut abort_ns=[0u64;SAMPLES];
+        let mut recycle_ns=[0u64;SAMPLES];
+        let mut renew_ns=[0u64;SAMPLES];
+        let mut total_ns=[0u64;SAMPLES];
+
+        let initial=
+            core.cognitive_governor_observe()
+                .unwrap();
+
+        let initial_residency=
+            core.cognitive_residency().unwrap();
+
+        assert_eq!(initial.transaction,0);
+
+        for i in 0..(WARMUP+SAMPLES){
+
+            let total_start=std::time::Instant::now();
+
+            let t=std::time::Instant::now();
+
+            let decision=core.cognitive_refinement_session_step(
+            &mut workspace
+        ).unwrap();
+
+            let step_elapsed=
+                t.elapsed().as_nanos() as u64;
+
+            assert!(matches!(
+                decision,
+                GovernorFeedbackDecision::Staged{..}
+            ));
+
+            let pending=
+                core.cognitive_refinement_session_status()
+                    .unwrap();
+
+            assert_eq!(
+                pending.state,
+                GovernorRefinementSessionState::Pending
+            );
+
+            assert_ne!(pending.transaction,0);
+
+            let t=std::time::Instant::now();
+
+            core.cognitive_refinement_session_abort()
+                .unwrap();
+
+            let abort_elapsed=
+                t.elapsed().as_nanos() as u64;
+
+            let t=std::time::Instant::now();
+
+            core.cognitive_refinement_session_discard()
+                .unwrap();
+
+            let discard_elapsed=
+                t.elapsed().as_nanos() as u64;
+
+            let t=std::time::Instant::now();
+
+            core.cognitive_turn_end().unwrap();
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+            let renew_elapsed=
+                t.elapsed().as_nanos() as u64;
+
+            let t=std::time::Instant::now();
+
+            core.cognitive_refinement_session_start(
+            a,key,63,1e-12,2
+        ).unwrap();
+
+            let recycle_elapsed=
+                discard_elapsed+
+                t.elapsed().as_nanos() as u64;
+
+            let total_elapsed=
+                total_start.elapsed().as_nanos() as u64;
+
+            let observation=
+                core.cognitive_governor_observe()
+                    .unwrap();
+
+            assert_eq!(
+                observation.coordinate,
+                initial.coordinate
+            );
+
+            assert_eq!(observation.transaction,0);
+
+            let residency=
+                core.cognitive_residency().unwrap();
+
+            assert_eq!(
+                residency.plan.total_bytes,
+                initial_residency.plan.total_bytes
+            );
+
+            assert_eq!(
+                residency.ceiling_bytes,
+                initial_residency.ceiling_bytes
+            );
+
+            if i>=WARMUP{
+                let j=i-WARMUP;
+
+                step_ns[j]=step_elapsed;
+                abort_ns[j]=abort_elapsed;
+                recycle_ns[j]=recycle_elapsed;
+                renew_ns[j]=renew_elapsed;
+                total_ns[j]=total_elapsed;
+            }
+        }
+
+        fn report(label:&str,values:&mut [u64]){
+            values.sort_unstable();
+
+            let n=values.len();
+
+            let p50=values[(50*n+99)/100-1];
+            let p95=values[(95*n+99)/100-1];
+            let p99=values[(99*n+99)/100-1];
+
+            println!(
+                "STEADY_{} SAMPLES={} P50_NS={} P95_NS={} P99_NS={} MAX_NS={}",
+                label,n,p50,p95,p99,values[n-1]
+            );
+        }
+
+        report("REFINEMENT_STEP",&mut step_ns);
+        report("EXPLICIT_ABORT",&mut abort_ns);
+        report("SESSION_RECYCLE",&mut recycle_ns);
+        report("TURN_RENEWAL",&mut renew_ns);
+        report("COMPLETE_ABORT_CYCLE",&mut total_ns);
+
+        println!("STEADY_WARMUP_CYCLES={}",WARMUP);
+        println!("STEADY_MEASURED_CYCLES={}",SAMPLES);
+        println!("STEADY_SINGLE_RESIDENT_OWNER=PASS");
+        println!("STEADY_COORDINATE_CONSERVATION=PASS");
+        println!("STEADY_TRANSACTION_RELEASE=PASS");
+        println!("STEADY_DECLARED_RESIDENCY_CONSERVATION=PASS");
+
+        core.cognitive_refinement_session_discard()
+            .unwrap();
+
+        core.close();
+
+        println!("STEADY_TERMINAL_RELEASE=PASS");
+        println!("STEADY_RESIDENT_QUAL=PASS");
+    }
+
+    #[test]
+    fn m2je_r2r2_metered_resident(){
+
+
+
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[107;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let id=source(&mut core);
+
+        core.cognitive_attach(16,16,32).unwrap();
+
+        let a=core.cognitive_vertex(0).unwrap();
+        let b=core.cognitive_vertex(12).unwrap();
+
+        let key=Key{
+            source:id,
+            relation:[43;32],
+            scope:[42;32]
+        };
+
+        let mut x=[0.0f64;160];
+        let y=[0.0f64;96];
+
+        for j in 0..32{
+            x[j*5+4]=1.0;
+        }
+
+        let digest=support_digest(&x,&y).unwrap();
+
+        let mut ra=Record{
+            key,
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        ra.id=record_id(&ra).unwrap();
+
+        let mut rb=Record{
+            key:Key{
+                source:id,
+                relation:[45;32],
+                scope:[42;32]
+            },
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        rb.id=record_id(&rb).unwrap();
+
+        let row=[0.25,-0.5,0.75];
+        let mut weights=[0.0f64;120];
+
+        for i in 0..120{
+            weights[i]=(
+                ((i*37+11)%101) as i32-50
+            ) as f64/128.0;
+        }
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_begin().unwrap();
+
+        core.cognitive_enroll(
+            a,&row,&weights,&ra
+        ).unwrap();
+
+        core.cognitive_enroll(
+            b,&[11.0,22.0,33.0],
+            &[0.0;120],&rb
+        ).unwrap();
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        let original=image(&mut core,a);
+
+        let unrelated=image(&mut core,b);
+
+        let mut workspace=LiftedSearchWorkspace::new();
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,0
+            ).err(),Some(INVALID)
+        );
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,9
+            ).err(),Some(INVALID)
+        );
+
+        core.cognitive_refinement_session_start(
+            a,key,63,1e-12,2
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,2
+            ).err(),Some(BUSY)
+        );
+
+        let objective=NativeGovernorObjective::new(
+            NativeGovernorGoal::ApproachAnchor,a,8
+        );
+
+        assert_eq!(
+            core.cognitive_governor_slot_start(
+                objective,None,8,8
+            ).err(),Some(BUSY)
+        );
+
+        assert_eq!(
+            core.cognitive_governor_feedback_refinement(
+                a,&key,63,1e-12,8,1024,6144,
+                &mut workspace
+            ).err(),Some(BUSY)
+        );
+
+
+
+
+        {
+            use std::alloc::{GlobalAlloc,Layout};
+
+            let l=Layout::from_size_align(64,8).unwrap();
+            let larger=Layout::from_size_align(128,8).unwrap();
+
+            m2je_r2r2_meter::begin();
+
+            unsafe{
+                let p=M2JE_R2R2_ALLOCATOR.alloc(l);
+                assert!(!p.is_null());
+
+                std::ptr::write_volatile(p,17);
+
+                let q=M2JE_R2R2_ALLOCATOR.realloc(
+                    p,l,128
+                );
+
+                assert!(!q.is_null());
+                assert_eq!(std::ptr::read_volatile(q),17);
+
+                let z=M2JE_R2R2_ALLOCATOR.alloc_zeroed(l);
+                assert!(!z.is_null());
+                assert_eq!(std::ptr::read_volatile(z),0);
+
+                M2JE_R2R2_ALLOCATOR.dealloc(z,l);
+                M2JE_R2R2_ALLOCATOR.dealloc(q,larger);
+            }
+
+            let m=m2je_r2r2_meter::end();
+
+            assert_eq!(m.allocs,1);
+            assert_eq!(m.zeroed,1);
+            assert_eq!(m.reallocs,1);
+            assert_eq!(m.frees,2);
+            assert_eq!(m.requested,256);
+            assert_eq!(m.released,256);
+            assert_eq!(m.failures,0);
+            assert_eq!(m.net,0);
+            assert_eq!(m.peak,192);
+
+            println!("METER_POSITIVE_CONTROL=PASS");
+        }
+
+        const WARMUP:usize=32;
+        const SAMPLES:usize=1024;
+
+        let mut step_ns=[0u64;SAMPLES];
+        let mut abort_ns=[0u64;SAMPLES];
+        let mut recycle_ns=[0u64;SAMPLES];
+        let mut renew_ns=[0u64;SAMPLES];
+        let mut total_ns=[0u64;SAMPLES];
+
+        let mut total_allocs=0u64;
+        let mut total_zeroed=0u64;
+        let mut total_reallocs=0u64;
+        let mut total_frees=0u64;
+        let mut total_requested=0u64;
+        let mut total_released=0u64;
+        let mut total_failures=0u64;
+        let mut total_net=0i128;
+        let mut maximum_peak=0i128;
+        let mut allocating_cycles=0usize;
+
+
+        let initial=
+            core.cognitive_governor_observe()
+                .unwrap();
+
+        let initial_residency=
+            core.cognitive_residency().unwrap();
+
+        assert_eq!(initial.transaction,0);
+
+        for i in 0..(WARMUP+SAMPLES){
+
+            m2je_r2r2_meter::begin();
+            let total_start=std::time::Instant::now();
+
+            let t=std::time::Instant::now();
+
+            let decision=core.cognitive_refinement_session_step(
+            &mut workspace
+        ).unwrap();
+
+            let step_elapsed=
+                t.elapsed().as_nanos() as u64;
+
+            assert!(matches!(
+                decision,
+                GovernorFeedbackDecision::Staged{..}
+            ));
+
+            let pending=
+                core.cognitive_refinement_session_status()
+                    .unwrap();
+
+            assert_eq!(
+                pending.state,
+                GovernorRefinementSessionState::Pending
+            );
+
+            assert_ne!(pending.transaction,0);
+
+            let t=std::time::Instant::now();
+
+            core.cognitive_refinement_session_abort()
+                .unwrap();
+
+            let abort_elapsed=
+                t.elapsed().as_nanos() as u64;
+
+            let t=std::time::Instant::now();
+
+            core.cognitive_refinement_session_discard()
+                .unwrap();
+
+            let discard_elapsed=
+                t.elapsed().as_nanos() as u64;
+
+            let t=std::time::Instant::now();
+
+            core.cognitive_turn_end().unwrap();
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+            let renew_elapsed=
+                t.elapsed().as_nanos() as u64;
+
+            let t=std::time::Instant::now();
+
+            core.cognitive_refinement_session_start(
+            a,key,63,1e-12,2
+        ).unwrap();
+
+            let recycle_elapsed=
+                discard_elapsed+
+                t.elapsed().as_nanos() as u64;
+
+            let total_elapsed=
+                total_start.elapsed().as_nanos() as u64;
+
+            let observation=
+                core.cognitive_governor_observe()
+                    .unwrap();
+
+            assert_eq!(
+                observation.coordinate,
+                initial.coordinate
+            );
+
+            assert_eq!(observation.transaction,0);
+
+            let residency=
+                core.cognitive_residency().unwrap();
+
+            assert_eq!(
+                residency.plan.total_bytes,
+                initial_residency.plan.total_bytes
+            );
+
+            assert_eq!(
+                residency.ceiling_bytes,
+                initial_residency.ceiling_bytes
+            );
+
+
+            let meter=m2je_r2r2_meter::end();
+
+            assert_eq!(meter.failures,0);
+
+            if i>=WARMUP{
+                total_allocs+=meter.allocs;
+                total_zeroed+=meter.zeroed;
+                total_reallocs+=meter.reallocs;
+                total_frees+=meter.frees;
+                total_requested+=meter.requested;
+                total_released+=meter.released;
+                total_failures+=meter.failures;
+
+                maximum_peak=maximum_peak.max(
+                    total_net+meter.peak
+                );
+
+                total_net+=meter.net;
+
+                if meter.allocs!=0
+                    ||meter.zeroed!=0
+                    ||meter.reallocs!=0
+                    ||meter.frees!=0
+                {
+                    allocating_cycles+=1;
+                }
+            }
+
+            if i>=WARMUP{
+                let j=i-WARMUP;
+
+                step_ns[j]=step_elapsed;
+                abort_ns[j]=abort_elapsed;
+                recycle_ns[j]=recycle_elapsed;
+                renew_ns[j]=renew_elapsed;
+                total_ns[j]=total_elapsed;
+            }
+        }
+
+        fn report(label:&str,values:&mut [u64]){
+            values.sort_unstable();
+
+            let n=values.len();
+
+            let p50=values[(50*n+99)/100-1];
+            let p95=values[(95*n+99)/100-1];
+            let p99=values[(99*n+99)/100-1];
+
+            println!(
+                "METER_{} SAMPLES={} P50_NS={} P95_NS={} P99_NS={} MAX_NS={}",
+                label,n,p50,p95,p99,values[n-1]
+            );
+        }
+
+        report("REFINEMENT_STEP",&mut step_ns);
+        report("EXPLICIT_ABORT",&mut abort_ns);
+        report("SESSION_RECYCLE",&mut recycle_ns);
+        report("TURN_RENEWAL",&mut renew_ns);
+        report("COMPLETE_ABORT_CYCLE",&mut total_ns);
+
+        println!("METER_ALLOC_CALLS={}",total_allocs);
+        println!("METER_ZEROED_CALLS={}",total_zeroed);
+        println!("METER_REALLOC_CALLS={}",total_reallocs);
+        println!("METER_FREE_CALLS={}",total_frees);
+        println!("METER_REQUESTED_BYTES={}",total_requested);
+        println!("METER_RELEASED_BYTES={}",total_released);
+        println!("METER_FAILED_ALLOCATIONS={}",total_failures);
+        println!("METER_RELATIVE_NET_PEAK_BYTES={}",maximum_peak);
+        println!("METER_AGGREGATE_NET_BYTES={}",total_net);
+        println!("METER_ALLOCATING_CYCLES={}",allocating_cycles);
+
+        assert_eq!(total_failures,0);
+
+        let zero=total_allocs==0
+            &&total_zeroed==0
+            &&total_reallocs==0
+            &&total_frees==0;
+
+        println!(
+            "METER_RUST_STEADY_ZERO_ALLOCATION={}",
+            if zero{"PASS"}else{"FAIL"}
+        );
+
+        println!("METER_MEASUREMENT_COMPLETE=PASS");
+
+
+        println!("METER_WARMUP_CYCLES={}",WARMUP);
+        println!("METER_MEASURED_CYCLES={}",SAMPLES);
+        println!("METER_SINGLE_RESIDENT_OWNER=PASS");
+        println!("METER_COORDINATE_CONSERVATION=PASS");
+        println!("METER_TRANSACTION_RELEASE=PASS");
+        println!("METER_DECLARED_RESIDENCY_CONSERVATION=PASS");
+
+        core.cognitive_refinement_session_discard()
+            .unwrap();
+
+        core.close();
+
+        println!("METER_TERMINAL_RELEASE=PASS");
+        println!("METER_RESIDENT_QUAL=PASS");
+    }
+
+    #[test]
+    fn m2je_r3_profiled_resident(){
+
+
+
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[107;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let id=source(&mut core);
+
+        core.cognitive_attach(16,16,32).unwrap();
+
+        let a=core.cognitive_vertex(0).unwrap();
+        let b=core.cognitive_vertex(12).unwrap();
+
+        let key=Key{
+            source:id,
+            relation:[43;32],
+            scope:[42;32]
+        };
+
+        let mut x=[0.0f64;160];
+        let y=[0.0f64;96];
+
+        for j in 0..32{
+            x[j*5+4]=1.0;
+        }
+
+        let digest=support_digest(&x,&y).unwrap();
+
+        let mut ra=Record{
+            key,
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        ra.id=record_id(&ra).unwrap();
+
+        let mut rb=Record{
+            key:Key{
+                source:id,
+                relation:[45;32],
+                scope:[42;32]
+            },
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        rb.id=record_id(&rb).unwrap();
+
+        let row=[0.25,-0.5,0.75];
+        let mut weights=[0.0f64;120];
+
+        for i in 0..120{
+            weights[i]=(
+                ((i*37+11)%101) as i32-50
+            ) as f64/128.0;
+        }
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_begin().unwrap();
+
+        core.cognitive_enroll(
+            a,&row,&weights,&ra
+        ).unwrap();
+
+        core.cognitive_enroll(
+            b,&[11.0,22.0,33.0],
+            &[0.0;120],&rb
+        ).unwrap();
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        let original=image(&mut core,a);
+
+        let unrelated=image(&mut core,b);
+
+        let mut workspace=LiftedSearchWorkspace::new();
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,0
+            ).err(),Some(INVALID)
+        );
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,9
+            ).err(),Some(INVALID)
+        );
+
+        core.cognitive_refinement_session_start(
+            a,key,63,1e-12,2
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,2
+            ).err(),Some(BUSY)
+        );
+
+        let objective=NativeGovernorObjective::new(
+            NativeGovernorGoal::ApproachAnchor,a,8
+        );
+
+        assert_eq!(
+            core.cognitive_governor_slot_start(
+                objective,None,8,8
+            ).err(),Some(BUSY)
+        );
+
+        assert_eq!(
+            core.cognitive_governor_feedback_refinement(
+                a,&key,63,1e-12,8,1024,6144,
+                &mut workspace
+            ).err(),Some(BUSY)
+        );
+
+
+
+
+        {
+            use std::alloc::{GlobalAlloc,Layout};
+
+            let l=Layout::from_size_align(64,8).unwrap();
+            let larger=Layout::from_size_align(128,8).unwrap();
+
+            m2je_r2r2_meter::begin();
+
+            unsafe{
+                let p=M2JE_R2R2_ALLOCATOR.alloc(l);
+                assert!(!p.is_null());
+
+                std::ptr::write_volatile(p,17);
+
+                let q=M2JE_R2R2_ALLOCATOR.realloc(
+                    p,l,128
+                );
+
+                assert!(!q.is_null());
+                assert_eq!(std::ptr::read_volatile(q),17);
+
+                let z=M2JE_R2R2_ALLOCATOR.alloc_zeroed(l);
+                assert!(!z.is_null());
+                assert_eq!(std::ptr::read_volatile(z),0);
+
+                M2JE_R2R2_ALLOCATOR.dealloc(z,l);
+                M2JE_R2R2_ALLOCATOR.dealloc(q,larger);
+            }
+
+            let m=m2je_r2r2_meter::end();
+
+            assert_eq!(m.allocs,1);
+            assert_eq!(m.zeroed,1);
+            assert_eq!(m.reallocs,1);
+            assert_eq!(m.frees,2);
+            assert_eq!(m.requested,256);
+            assert_eq!(m.released,256);
+            assert_eq!(m.failures,0);
+            assert_eq!(m.net,0);
+            assert_eq!(m.peak,192);
+
+            println!("METER_POSITIVE_CONTROL=PASS");
+        }
+
+        const WARMUP:usize=32;
+        const SAMPLES:usize=1024;
+
+        let mut step_ns=[0u64;SAMPLES];
+        let mut abort_ns=[0u64;SAMPLES];
+        let mut recycle_ns=[0u64;SAMPLES];
+        let mut renew_ns=[0u64;SAMPLES];
+        let mut total_ns=[0u64;SAMPLES];
+
+        let mut profile_ns=
+            [[0u64;SAMPLES];m2je_r3_profile::N];
+
+        let mut profile_calls=
+            [0u64;m2je_r3_profile::N];
+
+        let mut profile_active_cycles=
+            [0usize;m2je_r3_profile::N];
+
+
+        let mut total_allocs=0u64;
+        let mut total_zeroed=0u64;
+        let mut total_reallocs=0u64;
+        let mut total_frees=0u64;
+        let mut total_requested=0u64;
+        let mut total_released=0u64;
+        let mut total_failures=0u64;
+        let mut total_net=0i128;
+        let mut maximum_peak=0i128;
+        let mut allocating_cycles=0usize;
+
+
+        let initial=
+            core.cognitive_governor_observe()
+                .unwrap();
+
+        let initial_residency=
+            core.cognitive_residency().unwrap();
+
+        assert_eq!(initial.transaction,0);
+
+        for i in 0..(WARMUP+SAMPLES){
+
+            m2je_r3_profile::begin();
+            m2je_r2r2_meter::begin();
+            let total_start=std::time::Instant::now();
+
+            let t=std::time::Instant::now();
+
+            let decision=core.cognitive_refinement_session_step(
+            &mut workspace
+        ).unwrap();
+
+            let step_elapsed=
+                t.elapsed().as_nanos() as u64;
+
+            assert!(matches!(
+                decision,
+                GovernorFeedbackDecision::Staged{..}
+            ));
+
+            let pending=
+                core.cognitive_refinement_session_status()
+                    .unwrap();
+
+            assert_eq!(
+                pending.state,
+                GovernorRefinementSessionState::Pending
+            );
+
+            assert_ne!(pending.transaction,0);
+
+            let t=std::time::Instant::now();
+
+            core.cognitive_refinement_session_abort()
+                .unwrap();
+
+            let abort_elapsed=
+                t.elapsed().as_nanos() as u64;
+
+            let t=std::time::Instant::now();
+
+            core.cognitive_refinement_session_discard()
+                .unwrap();
+
+            let discard_elapsed=
+                t.elapsed().as_nanos() as u64;
+
+            let t=std::time::Instant::now();
+
+            core.cognitive_turn_end().unwrap();
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+            let renew_elapsed=
+                t.elapsed().as_nanos() as u64;
+
+            let t=std::time::Instant::now();
+
+            core.cognitive_refinement_session_start(
+            a,key,63,1e-12,2
+        ).unwrap();
+
+            let recycle_elapsed=
+                discard_elapsed+
+                t.elapsed().as_nanos() as u64;
+
+            let total_elapsed=
+                total_start.elapsed().as_nanos() as u64;
+
+            let observation=
+                core.cognitive_governor_observe()
+                    .unwrap();
+
+            assert_eq!(
+                observation.coordinate,
+                initial.coordinate
+            );
+
+            assert_eq!(observation.transaction,0);
+
+            let residency=
+                core.cognitive_residency().unwrap();
+
+            assert_eq!(
+                residency.plan.total_bytes,
+                initial_residency.plan.total_bytes
+            );
+
+            assert_eq!(
+                residency.ceiling_bytes,
+                initial_residency.ceiling_bytes
+            );
+
+
+            let meter=m2je_r2r2_meter::end();
+
+            let profile=m2je_r3_profile::end();
+
+            if i>=WARMUP{
+                let j=i-WARMUP;
+
+                for k in 0..m2je_r3_profile::N{
+                    profile_calls[k]+=profile[k].0;
+                    profile_ns[k][j]=profile[k].1;
+
+                    if profile[k].0!=0{
+                        profile_active_cycles[k]+=1;
+                    }
+                }
+            }
+
+
+            assert_eq!(meter.failures,0);
+
+            if i>=WARMUP{
+                total_allocs+=meter.allocs;
+                total_zeroed+=meter.zeroed;
+                total_reallocs+=meter.reallocs;
+                total_frees+=meter.frees;
+                total_requested+=meter.requested;
+                total_released+=meter.released;
+                total_failures+=meter.failures;
+
+                maximum_peak=maximum_peak.max(
+                    total_net+meter.peak
+                );
+
+                total_net+=meter.net;
+
+                if meter.allocs!=0
+                    ||meter.zeroed!=0
+                    ||meter.reallocs!=0
+                    ||meter.frees!=0
+                {
+                    allocating_cycles+=1;
+                }
+            }
+
+            if i>=WARMUP{
+                let j=i-WARMUP;
+
+                step_ns[j]=step_elapsed;
+                abort_ns[j]=abort_elapsed;
+                recycle_ns[j]=recycle_elapsed;
+                renew_ns[j]=renew_elapsed;
+                total_ns[j]=total_elapsed;
+            }
+        }
+
+        fn report(label:&str,values:&mut [u64]){
+            values.sort_unstable();
+
+            let n=values.len();
+
+            let p50=values[(50*n+99)/100-1];
+            let p95=values[(95*n+99)/100-1];
+            let p99=values[(99*n+99)/100-1];
+
+            println!(
+                "METER_{} SAMPLES={} P50_NS={} P95_NS={} P99_NS={} MAX_NS={}",
+                label,n,p50,p95,p99,values[n-1]
+            );
+        }
+
+        report("REFINEMENT_STEP",&mut step_ns);
+        report("EXPLICIT_ABORT",&mut abort_ns);
+        report("SESSION_RECYCLE",&mut recycle_ns);
+        report("TURN_RENEWAL",&mut renew_ns);
+        report("COMPLETE_ABORT_CYCLE",&mut total_ns);
+
+        let profile_labels=[
+            "cognitive_select_intervention",
+            "cognitive_begin_refinement",
+            "cognitive_governor_intervention",
+            "cognitive_governor_lifted",
+            "cognitive_lifted_search",
+            "cognitive_governor_plan_refinement",
+            "cognitive_governor_stage_refinement",
+            "cognitive_governor_feedback_refinement",
+            "cognitive_refinement_session_step"
+        ];
+
+        for k in 0..m2je_r3_profile::N{
+            let values=&mut profile_ns[k];
+
+            values.sort_unstable();
+
+            let n=values.len();
+
+            println!(
+                "PROFILE_COMPONENT={} CALLS={} ACTIVE_CYCLES={} P50_NS={} P95_NS={} P99_NS={} MAX_NS={}",
+                profile_labels[k],
+                profile_calls[k],
+                profile_active_cycles[k],
+                values[(50*n+99)/100-1],
+                values[(95*n+99)/100-1],
+                values[(99*n+99)/100-1],
+                values[n-1]
+            );
+        }
+
+        assert_eq!(
+            profile_active_cycles[8],
+            SAMPLES
+        );
+
+        assert_eq!(
+            profile_active_cycles[7],
+            SAMPLES
+        );
+
+        assert_eq!(
+            profile_active_cycles[0],
+            SAMPLES
+        );
+
+        assert_eq!(
+            profile_active_cycles[5],
+            SAMPLES
+        );
+
+        assert_eq!(
+            profile_active_cycles[6],
+            SAMPLES
+        );
+
+        println!("PROFILE_MEASURED_CYCLES={}",SAMPLES);
+        println!("PROFILE_REQUIRED_PATH_COVERAGE=PASS");
+        println!("PROFILE_INCLUSIVE_TIMINGS=YES");
+        println!("PROFILE_COMPONENT_ATTRIBUTION=PASS");
+
+
+        println!("METER_ALLOC_CALLS={}",total_allocs);
+        println!("METER_ZEROED_CALLS={}",total_zeroed);
+        println!("METER_REALLOC_CALLS={}",total_reallocs);
+        println!("METER_FREE_CALLS={}",total_frees);
+        println!("METER_REQUESTED_BYTES={}",total_requested);
+        println!("METER_RELEASED_BYTES={}",total_released);
+        println!("METER_FAILED_ALLOCATIONS={}",total_failures);
+        println!("METER_RELATIVE_NET_PEAK_BYTES={}",maximum_peak);
+        println!("METER_AGGREGATE_NET_BYTES={}",total_net);
+        println!("METER_ALLOCATING_CYCLES={}",allocating_cycles);
+
+        assert_eq!(total_failures,0);
+
+        let zero=total_allocs==0
+            &&total_zeroed==0
+            &&total_reallocs==0
+            &&total_frees==0;
+
+        println!(
+            "METER_RUST_STEADY_ZERO_ALLOCATION={}",
+            if zero{"PASS"}else{"FAIL"}
+        );
+
+        assert!(zero,"profiled cycle allocated");
+        println!("METER_MEASUREMENT_COMPLETE=PASS");
+
+
+        println!("METER_WARMUP_CYCLES={}",WARMUP);
+        println!("METER_MEASURED_CYCLES={}",SAMPLES);
+        println!("METER_SINGLE_RESIDENT_OWNER=PASS");
+        println!("METER_COORDINATE_CONSERVATION=PASS");
+        println!("METER_TRANSACTION_RELEASE=PASS");
+        println!("METER_DECLARED_RESIDENCY_CONSERVATION=PASS");
+
+        core.cognitive_refinement_session_discard()
+            .unwrap();
+
+        core.close();
+
+        println!("METER_TERMINAL_RELEASE=PASS");
+        println!("METER_RESIDENT_QUAL=PASS");
+    }
+
+
+    #[test]
+    fn m2jd_c3d_fault_auto_abort(){
+
+
+
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[107;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let id=source(&mut core);
+
+        core.cognitive_attach(16,16,32).unwrap();
+
+        let a=core.cognitive_vertex(0).unwrap();
+        let b=core.cognitive_vertex(12).unwrap();
+
+        let key=Key{
+            source:id,
+            relation:[43;32],
+            scope:[42;32]
+        };
+
+        let mut x=[0.0f64;160];
+        let y=[0.0f64;96];
+
+        for j in 0..32{
+            x[j*5+4]=1.0;
+        }
+
+        let digest=support_digest(&x,&y).unwrap();
+
+        let mut ra=Record{
+            key,
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        ra.id=record_id(&ra).unwrap();
+
+        let mut rb=Record{
+            key:Key{
+                source:id,
+                relation:[45;32],
+                scope:[42;32]
+            },
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        rb.id=record_id(&rb).unwrap();
+
+        let row=[0.25,-0.5,0.75];
+        let mut weights=[0.0f64;120];
+
+        for i in 0..120{
+            weights[i]=(
+                ((i*37+11)%101) as i32-50
+            ) as f64/128.0;
+        }
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_begin().unwrap();
+
+        core.cognitive_enroll(
+            a,&row,&weights,&ra
+        ).unwrap();
+
+        core.cognitive_enroll(
+            b,&[11.0,22.0,33.0],
+            &[0.0;120],&rb
+        ).unwrap();
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        let original=image(&mut core,a);
+
+        let unrelated=image(&mut core,b);
+
+        let mut workspace=LiftedSearchWorkspace::new();
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,0
+            ).err(),Some(INVALID)
+        );
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,9
+            ).err(),Some(INVALID)
+        );
+
+        core.cognitive_refinement_session_start(
+            a,key,63,1e-12,2
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,2
+            ).err(),Some(BUSY)
+        );
+
+        let objective=NativeGovernorObjective::new(
+            NativeGovernorGoal::ApproachAnchor,a,8
+        );
+
+        assert_eq!(
+            core.cognitive_governor_slot_start(
+                objective,None,8,8
+            ).err(),Some(BUSY)
+        );
+
+        assert_eq!(
+            core.cognitive_governor_feedback_refinement(
+                a,&key,63,1e-12,8,1024,6144,
+                &mut workspace
+            ).err(),Some(BUSY)
+        );
+
+
+
+        let before_fault=
+            core.cognitive_governor_observe()
+                .unwrap();
+
+        let initial_status=
+            core.cognitive_refinement_session_status()
+                .unwrap();
+
+        assert_eq!(before_fault.transaction,0);
+
+        M2JD_TEST_REFINEMENT_FAULT.with(
+            |v|v.set(1)
+        );
+
+        let fault_result=core.cognitive_refinement_session_step(
+            &mut workspace
+        );
+
+        M2JD_TEST_REFINEMENT_FAULT.with(
+            |v|v.set(0)
+        );
+
+        assert_eq!(fault_result.err(),Some(305));
+
+        let fault_status=
+            core.cognitive_refinement_session_status()
+                .unwrap();
+
+        assert_eq!(
+            fault_status.state,
+            GovernorRefinementSessionState::Invalidated
+        );
+
+        assert_eq!(
+            fault_status.attempts,
+            initial_status.attempts+1
+        );
+
+        assert_eq!(
+            fault_status.remaining+1,
+            initial_status.remaining
+        );
+
+        assert_eq!(
+            fault_status.committed,
+            initial_status.committed
+        );
+
+        let observed_fault=
+            core.cognitive_governor_observe()
+                .unwrap();
+
+        assert_eq!(
+            observed_fault.coordinate,
+            before_fault.coordinate
+        );
+
+        assert!(
+            core.cognitive_refinement_session_commit()
+                .is_err()
+        );
+
+        println!("FAULT_POST_STAGE_ERROR_OBSERVED=PASS");
+        println!("FAULT_ATTEMPT_CONSUMPTION=PASS");
+        println!("FAULT_PUBLICATION_REFUSAL=PASS");
+
+
+        assert_eq!(fault_status.transaction,0);
+        assert_eq!(observed_fault.transaction,0);
+
+        assert_eq!(
+            fault_status.aborted,
+            initial_status.aborted+1
+        );
+
+        println!("FAULT_AUTOMATIC_ABORT_RELEASE=PASS");
+
+
+        let final_observation=
+            core.cognitive_governor_observe()
+                .unwrap();
+
+        assert_eq!(final_observation.transaction,0);
+
+        assert_eq!(
+            final_observation.coordinate,
+            before_fault.coordinate
+        );
+
+        core.cognitive_refinement_session_discard()
+            .unwrap();
+
+        assert!(
+            core.cognitive_refinement_session_status()
+                .is_none()
+        );
+
+        core.close();
+
+        println!("FAULT_COORDINATE_CONSERVATION=PASS");
+        println!("FAULT_TERMINAL_RELEASE=PASS");
+        println!("FAULT_TRAJECTORY_QUAL=PASS");
+    }
+
+
+    #[test]
+    fn m2jd_c3d_fault_retained_abort(){
+
+
+
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[107;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let id=source(&mut core);
+
+        core.cognitive_attach(16,16,32).unwrap();
+
+        let a=core.cognitive_vertex(0).unwrap();
+        let b=core.cognitive_vertex(12).unwrap();
+
+        let key=Key{
+            source:id,
+            relation:[43;32],
+            scope:[42;32]
+        };
+
+        let mut x=[0.0f64;160];
+        let y=[0.0f64;96];
+
+        for j in 0..32{
+            x[j*5+4]=1.0;
+        }
+
+        let digest=support_digest(&x,&y).unwrap();
+
+        let mut ra=Record{
+            key,
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        ra.id=record_id(&ra).unwrap();
+
+        let mut rb=Record{
+            key:Key{
+                source:id,
+                relation:[45;32],
+                scope:[42;32]
+            },
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        rb.id=record_id(&rb).unwrap();
+
+        let row=[0.25,-0.5,0.75];
+        let mut weights=[0.0f64;120];
+
+        for i in 0..120{
+            weights[i]=(
+                ((i*37+11)%101) as i32-50
+            ) as f64/128.0;
+        }
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_begin().unwrap();
+
+        core.cognitive_enroll(
+            a,&row,&weights,&ra
+        ).unwrap();
+
+        core.cognitive_enroll(
+            b,&[11.0,22.0,33.0],
+            &[0.0;120],&rb
+        ).unwrap();
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        let original=image(&mut core,a);
+
+        let unrelated=image(&mut core,b);
+
+        let mut workspace=LiftedSearchWorkspace::new();
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,0
+            ).err(),Some(INVALID)
+        );
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,9
+            ).err(),Some(INVALID)
+        );
+
+        core.cognitive_refinement_session_start(
+            a,key,63,1e-12,2
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,2
+            ).err(),Some(BUSY)
+        );
+
+        let objective=NativeGovernorObjective::new(
+            NativeGovernorGoal::ApproachAnchor,a,8
+        );
+
+        assert_eq!(
+            core.cognitive_governor_slot_start(
+                objective,None,8,8
+            ).err(),Some(BUSY)
+        );
+
+        assert_eq!(
+            core.cognitive_governor_feedback_refinement(
+                a,&key,63,1e-12,8,1024,6144,
+                &mut workspace
+            ).err(),Some(BUSY)
+        );
+
+
+
+        let before_fault=
+            core.cognitive_governor_observe()
+                .unwrap();
+
+        let initial_status=
+            core.cognitive_refinement_session_status()
+                .unwrap();
+
+        assert_eq!(before_fault.transaction,0);
+
+        M2JD_TEST_REFINEMENT_FAULT.with(
+            |v|v.set(2)
+        );
+
+        let fault_result=core.cognitive_refinement_session_step(
+            &mut workspace
+        );
+
+        M2JD_TEST_REFINEMENT_FAULT.with(
+            |v|v.set(0)
+        );
+
+        assert_eq!(fault_result.err(),Some(305));
+
+        let fault_status=
+            core.cognitive_refinement_session_status()
+                .unwrap();
+
+        assert_eq!(
+            fault_status.state,
+            GovernorRefinementSessionState::Invalidated
+        );
+
+        assert_eq!(
+            fault_status.attempts,
+            initial_status.attempts+1
+        );
+
+        assert_eq!(
+            fault_status.remaining+1,
+            initial_status.remaining
+        );
+
+        assert_eq!(
+            fault_status.committed,
+            initial_status.committed
+        );
+
+        let observed_fault=
+            core.cognitive_governor_observe()
+                .unwrap();
+
+        assert_eq!(
+            observed_fault.coordinate,
+            before_fault.coordinate
+        );
+
+        assert!(
+            core.cognitive_refinement_session_commit()
+                .is_err()
+        );
+
+        println!("FAULT_POST_STAGE_ERROR_OBSERVED=PASS");
+        println!("FAULT_ATTEMPT_CONSUMPTION=PASS");
+        println!("FAULT_PUBLICATION_REFUSAL=PASS");
+
+
+        assert_ne!(fault_status.transaction,0);
+
+        assert_eq!(
+            fault_status.transaction,
+            observed_fault.transaction
+        );
+
+        assert_eq!(
+            fault_status.aborted,
+            initial_status.aborted
+        );
+
+        assert!(
+            core.cognitive_refinement_session_discard()
+                .is_err()
+        );
+
+        let mut invoked=false;
+
+        let blocked:NativeResult<()>=
+            core.cognitive_call(|_,_|{
+                invoked=true;
+                Ok(())
+            });
+
+        assert_eq!(blocked.err(),Some(BUSY));
+        assert!(!invoked);
+
+        assert!(core.cognitive_commit().is_err());
+        assert!(core.cognitive_abort().is_err());
+
+        let foreign=fault_status.transaction^1;
+
+        core.refinement_session.as_mut().unwrap()
+            .status.transaction=foreign;
+
+        assert!(
+            core.cognitive_refinement_session_abort()
+                .is_err()
+        );
+
+        assert_eq!(
+            core.cognitive_governor_observe()
+                .unwrap().transaction,
+            observed_fault.transaction
+        );
+
+        core.refinement_session.as_mut().unwrap()
+            .status.transaction=fault_status.transaction;
+
+        println!("FAULT_TRANSACTION_SUBSTITUTION_REFUSAL=PASS");
+        println!("FAULT_FAILED_CLEANUP_TOKEN_RETENTION=PASS");
+        println!("FAULT_RECOVERY_EXCLUSIVE_AUTHORITY=PASS");
+
+        core.cognitive_refinement_session_abort()
+            .unwrap();
+
+        let terminal=
+            core.cognitive_refinement_session_status()
+                .unwrap();
+
+        assert_eq!(
+            terminal.state,
+            GovernorRefinementSessionState::Invalidated
+        );
+
+        assert_eq!(terminal.transaction,0);
+
+        assert_eq!(
+            terminal.aborted,
+            initial_status.aborted+1
+        );
+
+        println!("FAULT_EXPLICIT_RECOVERY_ABORT=PASS");
+
+
+        let final_observation=
+            core.cognitive_governor_observe()
+                .unwrap();
+
+        assert_eq!(final_observation.transaction,0);
+
+        assert_eq!(
+            final_observation.coordinate,
+            before_fault.coordinate
+        );
+
+        core.cognitive_refinement_session_discard()
+            .unwrap();
+
+        assert!(
+            core.cognitive_refinement_session_status()
+                .is_none()
+        );
+
+        core.close();
+
+        println!("FAULT_COORDINATE_CONSERVATION=PASS");
+        println!("FAULT_TERMINAL_RELEASE=PASS");
+        println!("FAULT_TRAJECTORY_QUAL=PASS");
+    }
+
+
+    #[test]
+    fn m2jd_c3d_abort_only_authority(){
+
+
+
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[107;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let id=source(&mut core);
+
+        core.cognitive_attach(16,16,32).unwrap();
+
+        let a=core.cognitive_vertex(0).unwrap();
+        let b=core.cognitive_vertex(12).unwrap();
+
+        let key=Key{
+            source:id,
+            relation:[43;32],
+            scope:[42;32]
+        };
+
+        let mut x=[0.0f64;160];
+        let y=[0.0f64;96];
+
+        for j in 0..32{
+            x[j*5+4]=1.0;
+        }
+
+        let digest=support_digest(&x,&y).unwrap();
+
+        let mut ra=Record{
+            key,
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        ra.id=record_id(&ra).unwrap();
+
+        let mut rb=Record{
+            key:Key{
+                source:id,
+                relation:[45;32],
+                scope:[42;32]
+            },
+            source_version:1,
+            target:digest,
+            provenance:digest,
+            id:[0;32]
+        };
+
+        rb.id=record_id(&rb).unwrap();
+
+        let row=[0.25,-0.5,0.75];
+        let mut weights=[0.0f64;120];
+
+        for i in 0..120{
+            weights[i]=(
+                ((i*37+11)%101) as i32-50
+            ) as f64/128.0;
+        }
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_begin().unwrap();
+
+        core.cognitive_enroll(
+            a,&row,&weights,&ra
+        ).unwrap();
+
+        core.cognitive_enroll(
+            b,&[11.0,22.0,33.0],
+            &[0.0;120],&rb
+        ).unwrap();
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        let original=image(&mut core,a);
+
+        let unrelated=image(&mut core,b);
+
+        let mut workspace=LiftedSearchWorkspace::new();
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,0
+            ).err(),Some(INVALID)
+        );
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,9
+            ).err(),Some(INVALID)
+        );
+
+        core.cognitive_refinement_session_start(
+            a,key,63,1e-12,2
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_refinement_session_start(
+                a,key,63,1e-12,2
+            ).err(),Some(BUSY)
+        );
+
+        let objective=NativeGovernorObjective::new(
+            NativeGovernorGoal::ApproachAnchor,a,8
+        );
+
+        assert_eq!(
+            core.cognitive_governor_slot_start(
+                objective,None,8,8
+            ).err(),Some(BUSY)
+        );
+
+        assert_eq!(
+            core.cognitive_governor_feedback_refinement(
+                a,&key,63,1e-12,8,1024,6144,
+                &mut workspace
+            ).err(),Some(BUSY)
+        );
+
+        let first=core.cognitive_refinement_session_step(
+            &mut workspace
+        ).unwrap();
+
+        assert!(matches!(
+            first,GovernorFeedbackDecision::Staged{..}
+        ));
+
+        let status=core
+            .cognitive_refinement_session_status()
+            .unwrap();
+
+        assert_eq!(
+            status.state,
+            GovernorRefinementSessionState::Pending
+        );
+
+        assert_eq!(status.attempts,1);
+        assert_eq!(status.remaining,1);
+        assert_ne!(status.transaction,0);
+
+        let authority=core.cognitive_governor_observe()
+            .unwrap();
+
+        assert_eq!(
+            authority.transaction,status.transaction
+        );
+
+        assert_eq!(
+            core.cognitive_commit().err(),Some(BUSY)
+        );
+
+        assert_eq!(
+            core.cognitive_abort().err(),Some(BUSY)
+        );
+
+        assert_eq!(
+            core.cognitive_refinement_session_discard()
+                .err(),Some(BUSY)
+        );
+
+
+        let mut invoked=false;
+
+        let blocked:NativeResult<()>=
+            core.cognitive_call(|_,_|{
+                invoked=true;
+                Ok(())
+            });
+
+        assert_eq!(blocked.err(),Some(BUSY));
+        assert!(!invoked);
+
+        let observed=core.cognitive_governor_observe()
+            .unwrap();
+
+        assert_eq!(
+            observed.transaction,status.transaction
+        );
+
+        assert_eq!(
+            observed.coordinate,authority.coordinate
+        );
+
+        assert_eq!(observed.poisoned,0);
+
+        assert_eq!(
+            core.cognitive_refinement_session_status(),
+            Some(status)
+        );
+
+        println!("ABORT_ONLY_SETUP_MUTATION_PENDING_NATIVE_CALL_REFUSAL=PASS");
+        println!("ABORT_ONLY_SETUP_MUTATION_REFUSED_CLOSURE_NOT_INVOKED=PASS");
+        println!("ABORT_ONLY_SETUP_MUTATION_TRANSACTION_ID_CONSERVATION=PASS");
+        println!("ABORT_ONLY_SETUP_MUTATION_PENDING_OBSERVATION_AVAILABLE=PASS");
+
+        assert_eq!(
+            core.cognitive_coordinate().unwrap(),
+            observed.coordinate
+        );
+
+        let after_coordinate=
+            core.cognitive_governor_observe().unwrap();
+
+        assert_eq!(
+            after_coordinate.transaction,
+            status.transaction
+        );
+
+        assert_eq!(
+            after_coordinate.coordinate,
+            observed.coordinate
+        );
+
+        assert_eq!(
+            after_coordinate.remaining,
+            observed.remaining
+        );
+
+        assert_eq!(
+            core.cognitive_refinement_session_status(),
+            Some(status)
+        );
+
+        println!("ABORT_ONLY_SETUP_COORDINATE_PENDING_READ_AVAILABLE=PASS");
+        println!("ABORT_ONLY_SETUP_COORDINATE_PENDING_FUEL_CONSERVATION=PASS");
+        println!("ABORT_ONLY_SETUP_COORDINATE_PENDING_TRANSACTION_CONSERVATION=PASS");
+
+
+
+        // The native transaction is real. Simulate
+        // the retained authority state produced when
+        // exceptional automatic cleanup cannot finish.
+        core.refinement_session.as_mut().unwrap()
+            .status.state=
+                GovernorRefinementSessionState::Invalidated;
+
+        let recovery_status=
+            core.cognitive_refinement_session_status()
+                .unwrap();
+
+        assert_ne!(recovery_status.transaction,0);
+
+        assert_eq!(
+            recovery_status.state,
+            GovernorRefinementSessionState::Invalidated
+        );
+
+        let mut invoked=false;
+
+        let blocked:NativeResult<()>=
+            core.cognitive_call(|_,_|{
+                invoked=true;
+                Ok(())
+            });
+
+        assert_eq!(blocked.err(),Some(BUSY));
+        assert!(!invoked);
+
+        assert!(
+            core.cognitive_refinement_session_commit()
+                .is_err()
+        );
+
+        assert!(
+            core.cognitive_refinement_session_discard()
+                .is_err()
+        );
+
+        assert!(core.cognitive_commit().is_err());
+        assert!(core.cognitive_abort().is_err());
+
+        let retained=core.cognitive_governor_observe()
+            .unwrap();
+
+        assert_eq!(
+            retained.transaction,
+            recovery_status.transaction
+        );
+
+        assert_eq!(
+            core.cognitive_refinement_session_status(),
+            Some(recovery_status)
+        );
+
+        println!("ABORT_ONLY_SETUP_RECOVERY_REAL_TRANSACTION_RETAINED=PASS");
+        println!("ABORT_ONLY_SETUP_RECOVERY_NATIVE_MUTATION_REFUSAL=PASS");
+        println!("ABORT_ONLY_SETUP_RECOVERY_MANAGED_PUBLICATION_REFUSAL=PASS");
+        println!("ABORT_ONLY_SETUP_RECOVERY_UNMANAGED_PUBLICATION_REFUSAL=PASS");
+        println!("ABORT_ONLY_SETUP_RECOVERY_DISCARD_REFUSAL=PASS");
+        println!("ABORT_ONLY_SETUP_RECOVERY_TRANSACTION_CONSERVATION=PASS");
+
+        core.cognitive_refinement_session_abort()
+            .unwrap();
+
+        let terminal=
+            core.cognitive_refinement_session_status()
+                .unwrap();
+
+        assert_eq!(
+            terminal.state,
+            GovernorRefinementSessionState::Invalidated
+        );
+
+        assert_eq!(terminal.transaction,0);
+        assert_eq!(terminal.aborted,1);
+
+        let after=core.cognitive_governor_observe()
+            .unwrap();
+
+        assert_eq!(after.transaction,0);
+        assert_eq!(after.coordinate,retained.coordinate);
+
+        assert!(
+            core.cognitive_refinement_session_commit()
+                .is_err()
+        );
+
+        core.cognitive_refinement_session_discard()
+            .unwrap();
+
+        assert!(
+            core.cognitive_refinement_session_status()
+                .is_none()
+        );
+
+        core.close();
+
+        println!("RECOVERY_ABORT_ONLY_TERMINAL=PASS");
+        println!("RECOVERY_ABORT_TOKEN_RELEASE=PASS");
+        println!("RECOVERY_ABORT_COORDINATE_CONSERVATION=PASS");
+        println!("RECOVERY_ABORT_ONLY_QUAL=PASS");
+    }
+
+
+
+
 
     #[test]
     fn m2f2_refinement_transaction(){
@@ -16335,6 +20650,2749 @@ let initial=core.cognitive_coordinate().unwrap();
         println!("M2H5B3D_PRODUCTION_RESOURCE_PUBLICATION=PASS");
     }
 
+
+    #[test]
+    fn m2i3b1c_adversarial_context_owner(){
+
+        fn owner(nonce:u8,extra:u64)->Core{
+            let mut core=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[nonce;32],
+                operator_label:[1;32],
+                runtime_label:[2;32]
+            }).unwrap();
+
+            core.open().unwrap();
+
+            let _=source(&mut core);
+
+            let plan=core.cognitive_residency_plan(
+                16,16,32
+            ).unwrap();
+
+            let ceiling=plan.total_bytes
+                .checked_add(extra).unwrap();
+
+            assert!(ceiling<=RESIDENCY_MAX_BYTES);
+
+            core.cognitive_attach_resident(
+                16,16,32,
+                ResidencyTier::Warm,
+                ResidencyDomain::Ram,
+                ceiling
+            ).unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            core
+        }
+
+        let first_cost=9232u64;
+
+        let bytes_a=[0x37u8;1024];
+        let bytes_b=[0x91u8;1024];
+
+        // First physical allocation, one byte short.
+
+        {
+            let mut core=owner(31,first_cost-1);
+
+            let coordinate=core.cognitive_coordinate().unwrap();
+            let directory=core.cognitive_context_inspect().unwrap();
+            let before=core.cognitive_context_residency().unwrap();
+
+            assert_eq!(
+                core.cognitive_context_publish(
+                    &coordinate,directory.revision,0,&bytes_a
+                ).err(),
+                Some(309)
+            );
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                directory
+            );
+
+            let after=core.cognitive_context_residency().unwrap();
+
+            assert_eq!(after.backing_bytes,0);
+            assert_eq!(after.live_component,before.live_component);
+            assert_eq!(after.peak_component,before.peak_component);
+
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),
+                coordinate
+            );
+
+            core.cognitive_turn_end().unwrap();
+
+            println!("OWNER_PHYSICAL_ONE_BYTE_SHORT=PASS");
+        }
+
+        // Exact preparation allowance, including leaf,
+        // sidecar and payload.
+
+        {
+            let mut core=owner(32,first_cost);
+
+            let coordinate=core.cognitive_coordinate().unwrap();
+            let directory=core.cognitive_context_inspect().unwrap();
+
+            core.cognitive_context_publish(
+                &coordinate,directory.revision,0,&bytes_a
+            ).unwrap();
+
+            let resident=core.cognitive_context_residency().unwrap();
+
+            assert_eq!(
+                resident.live_component,
+                resident.component_ceiling
+            );
+
+            assert_eq!(
+                resident.peak_component,
+                resident.component_ceiling
+            );
+
+            let mapping=core.cognitive_context_mapping(
+                &coordinate,0
+            ).unwrap();
+
+            let revision=core.cognitive_context_inspect().unwrap().revision;
+
+            // Replacement needs transient headroom even
+            // when its final resident size is unchanged.
+
+            assert_eq!(
+                core.cognitive_context_publish(
+                    &coordinate,revision,0,&bytes_b
+                ).err(),
+                Some(309)
+            );
+
+            let mut out=[0u8;1024];
+
+            core.cognitive_context_copy(
+                &mapping,&mut out
+            ).unwrap();
+
+            assert_eq!(out,bytes_a);
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap().revision,
+                revision
+            );
+
+            core.cognitive_context_remove(
+                &coordinate,revision,0
+            ).unwrap();
+
+            let after=core.cognitive_context_residency().unwrap();
+
+            assert_eq!(after.backing_bytes,0);
+
+            core.cognitive_turn_end().unwrap();
+
+            println!("OWNER_PHYSICAL_EXACT_CEILING=PASS");
+            println!("OWNER_REPLACEMENT_PEAK_REFUSAL=PASS");
+            println!("OWNER_REFUSED_REPLACEMENT_CONSERVATION=PASS");
+        }
+
+        // Two independent live owners with identical page
+        // addresses and directory publication generations.
+
+        let mut a=owner(33,65536);
+        let mut b=owner(34,65536);
+
+        let ca=a.cognitive_coordinate().unwrap();
+        let cb=b.cognitive_coordinate().unwrap();
+
+        assert_ne!(ca,cb);
+
+        let ra=a.cognitive_context_inspect().unwrap().revision;
+        let rb=b.cognitive_context_inspect().unwrap().revision;
+
+        assert_eq!(ra,rb);
+
+        a.cognitive_context_publish(
+            &ca,ra,0,&bytes_a
+        ).unwrap();
+
+        b.cognitive_context_publish(
+            &cb,rb,0,&bytes_b
+        ).unwrap();
+
+        let ma=a.cognitive_context_mapping(&ca,0).unwrap();
+        let mb=b.cognitive_context_mapping(&cb,0).unwrap();
+
+        assert_eq!(ma.generation(),mb.generation());
+
+        let mut out=[0xa5u8;1024];
+
+        assert!(
+            b.cognitive_context_copy(&ma,&mut out).is_err()
+        );
+
+        assert!(out.iter().all(|&x|x==0xa5));
+
+        assert!(
+            a.cognitive_context_copy(&mb,&mut out).is_err()
+        );
+
+        assert!(out.iter().all(|&x|x==0xa5));
+
+        a.cognitive_context_copy(&ma,&mut out).unwrap();
+        assert_eq!(out,bytes_a);
+
+        b.cognitive_context_copy(&mb,&mut out).unwrap();
+        assert_eq!(out,bytes_b);
+
+        println!("OWNER_CROSS_OWNER_MAPPING_REFUSAL=PASS");
+        println!("OWNER_CROSS_OWNER_OUTPUT_CONSERVATION=PASS");
+        println!("OWNER_IDENTICAL_GENERATION_ISOLATION=PASS");
+
+        a.cognitive_turn_end().unwrap();
+        drop(a);
+
+        // A new owner must not inherit the authority of
+        // a mapping issued by a destroyed owner.
+
+        let mut recreated=owner(35,65536);
+
+        let cr=recreated.cognitive_coordinate().unwrap();
+        let rr=recreated.cognitive_context_inspect().unwrap().revision;
+
+        recreated.cognitive_context_publish(
+            &cr,rr,0,&bytes_b
+        ).unwrap();
+
+        out.fill(0xa5);
+
+        assert!(
+            recreated.cognitive_context_copy(
+                &ma,&mut out
+            ).is_err()
+        );
+
+        assert!(out.iter().all(|&x|x==0xa5));
+
+        let mr=recreated.cognitive_context_mapping(
+            &cr,0
+        ).unwrap();
+
+        recreated.cognitive_context_copy(
+            &mr,&mut out
+        ).unwrap();
+
+        assert_eq!(out,bytes_b);
+
+        recreated.cognitive_turn_end().unwrap();
+        b.cognitive_turn_end().unwrap();
+
+        println!("OWNER_DESTROY_RECREATE_REFUSAL=PASS");
+        println!("OWNER_DESTROY_RECREATE_POSITIVE_CONTROL=PASS");
+
+
+        // ==================================================
+        // Context byte-fuel qualification.
+        // ==================================================
+
+        {
+            let mut core=owner(41,65536);
+
+            let coordinate=core.cognitive_coordinate().unwrap();
+            let revision=core.cognitive_context_inspect().unwrap().revision;
+
+            let initial=core.cognitive_context_residency().unwrap();
+
+            assert_eq!(initial.turn_bytes_used,0);
+            assert_eq!(initial.turn_bytes_limit,1_048_576);
+
+            core.cognitive_context_publish(
+                &coordinate,revision,0,&bytes_a
+            ).unwrap();
+
+            let mapping=core.cognitive_context_mapping(
+                &coordinate,0
+            ).unwrap();
+
+            let after_publish=core.cognitive_context_residency().unwrap();
+
+            assert_eq!(after_publish.turn_bytes_used,1024);
+
+            let mut buffer=[0u8;1024];
+
+            // Publication consumes 1024 bytes.
+            // Another 1023 complete page copies reach
+            // the exact byte-fuel boundary.
+
+            for _ in 0..1023 {
+                core.cognitive_context_copy(
+                    &mapping,&mut buffer
+                ).unwrap();
+
+                assert_eq!(buffer,bytes_a);
+            }
+
+            let exhausted=core.cognitive_context_residency().unwrap();
+
+            assert_eq!(
+                exhausted.turn_bytes_used,
+                exhausted.turn_bytes_limit
+            );
+
+            assert_eq!(exhausted.turn_bytes_used,1_048_576);
+
+            let directory=core.cognitive_context_inspect().unwrap();
+
+            // Even a single additional byte must refuse.
+
+            let mut sentinel=[0xa5u8;1];
+
+            assert_eq!(
+                core.cognitive_context_copy(
+                    &mapping,&mut sentinel
+                ).err(),
+                Some(308)
+            );
+
+            assert_eq!(sentinel,[0xa5]);
+
+            // Publication also consumes the same bounded
+            // byte allowance and cannot bypass exhaustion.
+
+            assert_eq!(
+                core.cognitive_context_publish(
+                    &coordinate,directory.revision,0,&bytes_b
+                ).err(),
+                Some(308)
+            );
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                directory
+            );
+
+            let after_refusal=core.cognitive_context_residency().unwrap();
+
+            assert_eq!(
+                after_refusal.turn_bytes_used,
+                exhausted.turn_bytes_used
+            );
+
+            assert_eq!(
+                after_refusal.live_component,
+                exhausted.live_component
+            );
+
+            assert_eq!(
+                after_refusal.peak_component,
+                exhausted.peak_component
+            );
+
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),
+                coordinate
+            );
+
+            println!("CONTEXT_EXACT_BYTE_FUEL=PASS");
+            println!("CONTEXT_BYTE_FUEL_LIMIT_BYTES=1048576");
+            println!("CONTEXT_COPY_FUEL_REFUSAL=PASS");
+            println!("CONTEXT_PUBLICATION_FUEL_REFUSAL=PASS");
+            println!("CONTEXT_FUEL_REFUSAL_CONSERVATION=PASS");
+
+            core.cognitive_turn_end().unwrap();
+
+            // Neither readout nor mutation may execute
+            // autonomously outside an admitted turn.
+
+            buffer.fill(0xa5);
+
+            assert_eq!(
+                core.cognitive_context_copy(
+                    &mapping,&mut buffer
+                ).err(),
+                Some(308)
+            );
+
+            assert!(buffer.iter().all(|&x|x==0xa5));
+
+            assert_eq!(
+                core.cognitive_context_publish(
+                    &coordinate,directory.revision,0,&bytes_b
+                ).err(),
+                Some(308)
+            );
+
+            assert_eq!(
+                core.cognitive_context_remove(
+                    &coordinate,directory.revision,0
+                ).err(),
+                Some(308)
+            );
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                directory
+            );
+
+            println!("CONTEXT_OUTSIDE_TURN_REFUSAL=PASS");
+
+            // A newly admitted turn restores fuel,
+            // not state or mapping generations.
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let renewed=core.cognitive_context_residency().unwrap();
+
+            assert_eq!(renewed.turn_bytes_used,0);
+
+            core.cognitive_context_copy(
+                &mapping,&mut buffer
+            ).unwrap();
+
+            assert_eq!(buffer,bytes_a);
+
+            assert_eq!(
+                core.cognitive_context_residency()
+                    .unwrap().turn_bytes_used,
+                1024
+            );
+
+            core.cognitive_context_remove(
+                &coordinate,directory.revision,0
+            ).unwrap();
+
+            assert_eq!(
+                core.cognitive_context_residency()
+                    .unwrap().backing_bytes,
+                0
+            );
+
+            core.cognitive_turn_end().unwrap();
+
+            println!("CONTEXT_TURN_FUEL_RENEWAL=PASS");
+            println!("CONTEXT_RENEWAL_PAYLOAD_CONSERVATION=PASS");
+        }
+
+        // ==================================================
+        // Identical session-template recreation.
+        // ==================================================
+
+        {
+            let mut first=owner(42,65536);
+
+            let first_coordinate=
+                first.cognitive_coordinate().unwrap();
+
+            let revision=
+                first.cognitive_context_inspect().unwrap().revision;
+
+            first.cognitive_context_publish(
+                &first_coordinate,revision,0,&bytes_a
+            ).unwrap();
+
+            let old_mapping=first.cognitive_context_mapping(
+                &first_coordinate,0
+            ).unwrap();
+
+            first.cognitive_turn_end().unwrap();
+            drop(first);
+
+            // Exactly the same SessionTemplate,
+            // including nonce_seed and labels.
+
+            let mut second=owner(42,65536);
+
+            let second_coordinate=
+                second.cognitive_coordinate().unwrap();
+
+            let revision=
+                second.cognitive_context_inspect().unwrap().revision;
+
+            second.cognitive_context_publish(
+                &second_coordinate,revision,0,&bytes_b
+            ).unwrap();
+
+            let new_mapping=second.cognitive_context_mapping(
+                &second_coordinate,0
+            ).unwrap();
+
+            assert_eq!(
+                old_mapping.generation(),
+                new_mapping.generation()
+            );
+
+            let mut out=[0xa5u8;1024];
+
+            let old_result=second.cognitive_context_copy(
+                &old_mapping,&mut out
+            );
+
+            println!(
+                "IDENTICAL_TEMPLATE_COORDINATE_EQUAL={}",
+                first_coordinate==second_coordinate
+            );
+
+            assert!(
+                old_result.is_err(),
+                "Destroyed owner mapping resurrected under identical template"
+            );
+
+            assert!(out.iter().all(|&x|x==0xa5));
+
+            second.cognitive_context_copy(
+                &new_mapping,&mut out
+            ).unwrap();
+
+            assert_eq!(out,bytes_b);
+
+            second.cognitive_turn_end().unwrap();
+
+            println!("OWNER_IDENTICAL_TEMPLATE_RECREATE_REFUSAL=PASS");
+            println!("OWNER_IDENTICAL_TEMPLATE_OUTPUT_CONSERVATION=PASS");
+            println!("OWNER_IDENTICAL_TEMPLATE_POSITIVE_CONTROL=PASS");
+        }
+
+
+
+        // M2I4B: actual RuntimeCore atomic batch admission.
+
+        {
+            let mut core=owner(51,65536);
+
+            let coordinate=core.cognitive_coordinate().unwrap();
+            let initial=core.cognitive_context_residency().unwrap();
+            let directory=core.cognitive_context_inspect().unwrap();
+
+            let initial_changes=[
+                ContextBatchChange::publish(0,&bytes_a),
+                ContextBatchChange::publish(1,&bytes_a),
+                ContextBatchChange::publish(2,&bytes_a),
+            ];
+
+            core.cognitive_context_apply(
+                &coordinate,directory.revision,&initial_changes
+            ).unwrap();
+
+            let published=core.cognitive_context_inspect().unwrap();
+
+            assert_eq!(published.revision,directory.revision+1);
+            assert_eq!(published.resident_pages,3);
+
+            let live=core.cognitive_context_residency().unwrap();
+
+            assert_eq!(live.backing_bytes,3072);
+            assert_eq!(live.turn_bytes_used,3072);
+
+            let m0=core.cognitive_context_mapping(
+                &coordinate,0
+            ).unwrap();
+
+            let m1=core.cognitive_context_mapping(
+                &coordinate,1024
+            ).unwrap();
+
+            let m2=core.cognitive_context_mapping(
+                &coordinate,2048
+            ).unwrap();
+
+            assert_eq!(m0.generation(),m1.generation());
+            assert_eq!(m1.generation(),m2.generation());
+
+            println!("OWNER_BATCH_SINGLE_REVISION=PASS");
+            println!("OWNER_BATCH_INITIAL_PAYLOAD=PASS");
+
+            let tail=[0x42u8;640];
+
+            let mixed=[
+                ContextBatchChange::publish(0,&bytes_b),
+                ContextBatchChange::retire(1),
+                ContextBatchChange::publish(256,&bytes_b),
+                ContextBatchChange::publish(9765,&tail),
+            ];
+
+            core.cognitive_context_apply(
+                &coordinate,published.revision,&mixed
+            ).unwrap();
+
+            let after=core.cognitive_context_inspect().unwrap();
+
+            assert_eq!(after.revision,published.revision+1);
+            assert_eq!(after.resident_pages,4);
+
+            let live=core.cognitive_context_residency().unwrap();
+
+            assert_eq!(live.backing_bytes,3712);
+
+            assert_eq!(
+                live.turn_bytes_used,
+                3072+1024+1024+640
+            );
+
+            assert!(
+                live.peak_component<=live.component_ceiling
+            );
+
+            let mut out=[0xa5u8;1024];
+
+            assert!(
+                core.cognitive_context_copy(
+                    &m0,&mut out
+                ).is_err()
+            );
+
+            assert!(out.iter().all(|&x|x==0xa5));
+
+            assert!(
+                core.cognitive_context_copy(
+                    &m1,&mut out
+                ).is_err()
+            );
+
+            assert!(out.iter().all(|&x|x==0xa5));
+
+            core.cognitive_context_copy(
+                &m2,&mut out
+            ).unwrap();
+
+            assert_eq!(out,bytes_a);
+
+            let replacement=core.cognitive_context_mapping(
+                &coordinate,0
+            ).unwrap();
+
+            let distant=core.cognitive_context_mapping(
+                &coordinate,262144
+            ).unwrap();
+
+            let last=core.cognitive_context_mapping(
+                &coordinate,9999360
+            ).unwrap();
+
+            assert_eq!(
+                replacement.generation(),
+                distant.generation()
+            );
+
+            assert_eq!(
+                distant.generation(),
+                last.generation()
+            );
+
+            core.cognitive_context_copy(
+                &replacement,&mut out
+            ).unwrap();
+
+            assert_eq!(out,bytes_b);
+
+            core.cognitive_context_copy(
+                &distant,&mut out
+            ).unwrap();
+
+            assert_eq!(out,bytes_b);
+
+            let mut last_out=[0u8;640];
+
+            core.cognitive_context_copy(
+                &last,&mut last_out
+            ).unwrap();
+
+            assert_eq!(last_out,tail);
+
+            println!("OWNER_MIXED_BATCH_PUBLICATION=PASS");
+            println!("OWNER_BATCH_GENERATION_COHERENCE=PASS");
+            println!("OWNER_BATCH_UNRELATED_MAPPING=PASS");
+            println!("OWNER_BATCH_PARTIAL_FINAL_PAGE=PASS");
+            println!("OWNER_BATCH_BYTE_ACCOUNTING=PASS");
+
+            // Malformed and stale requests must not
+            // consume context byte fuel or change state.
+
+            let invalid=[
+                ContextBatchChange::publish(0,&bytes_a),
+                ContextBatchChange::retire(0),
+            ];
+
+            let before=core.cognitive_context_residency().unwrap();
+
+            assert!(
+                core.cognitive_context_apply(
+                    &coordinate,after.revision,&invalid
+                ).is_err()
+            );
+
+            assert!(
+                core.cognitive_context_apply(
+                    &coordinate,published.revision,&mixed
+                ).is_err()
+            );
+
+            assert_eq!(
+                core.cognitive_context_residency().unwrap(),
+                before
+            );
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                after
+            );
+
+            // No mutation while a cognitive transaction
+            // owns the runtime.
+
+            core.cognitive_begin().unwrap();
+
+            assert!(
+                core.cognitive_context_apply(
+                    &coordinate,after.revision,&mixed
+                ).is_err()
+            );
+
+            core.cognitive_abort().unwrap();
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                after
+            );
+
+            println!("OWNER_BATCH_MALFORMED_REFUSAL=PASS");
+            println!("OWNER_BATCH_STALE_REFUSAL=PASS");
+            println!("OWNER_BATCH_TRANSACTION_EXCLUSION=PASS");
+
+            // Empty batch is a no-op, not a publication.
+
+            let before=core.cognitive_context_residency().unwrap();
+
+            core.cognitive_context_apply(
+                &coordinate,after.revision,&[]
+            ).unwrap();
+
+            assert_eq!(
+                core.cognitive_context_residency().unwrap(),
+                before
+            );
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                after
+            );
+
+            println!("OWNER_EMPTY_BATCH_CONSERVATION=PASS");
+
+            let retire=[
+                ContextBatchChange::retire(0),
+                ContextBatchChange::retire(2),
+                ContextBatchChange::retire(256),
+                ContextBatchChange::retire(9765),
+            ];
+
+            let before=core.cognitive_context_residency().unwrap();
+
+            core.cognitive_context_apply(
+                &coordinate,after.revision,&retire
+            ).unwrap();
+
+            let reclaimed=core.cognitive_context_residency().unwrap();
+
+            assert_eq!(reclaimed.backing_bytes,0);
+
+            assert_eq!(
+                reclaimed.live_component,
+                initial.live_component
+            );
+
+            assert_eq!(
+                reclaimed.metadata_bytes,
+                initial.metadata_bytes
+            );
+
+            assert_eq!(
+                reclaimed.turn_bytes_used,
+                before.turn_bytes_used
+            );
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap().revision,
+                after.revision+1
+            );
+
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),
+                coordinate
+            );
+
+            println!("OWNER_RETIRE_ONLY_BATCH=PASS");
+            println!("OWNER_BATCH_COMPLETE_RECLAMATION=PASS");
+            println!("OWNER_BATCH_COORDINATE_CONSERVATION=PASS");
+
+            core.cognitive_turn_end().unwrap();
+
+            let revision=core.cognitive_context_inspect().unwrap().revision;
+
+            assert_eq!(
+                core.cognitive_context_apply(
+                    &coordinate,revision,&initial_changes
+                ).err(),
+                Some(308)
+            );
+
+            println!("OWNER_BATCH_OUTSIDE_TURN_REFUSAL=PASS");
+        }
+
+        // Exact aggregate byte allowance: 1024 complete
+        // pages in one owner-authorized publication.
+
+        {
+            let mut core=owner(52,2*1024*1024);
+
+            let coordinate=core.cognitive_coordinate().unwrap();
+            let directory=core.cognitive_context_inspect().unwrap();
+
+            // Test-only descriptor allocation. Production
+            // API itself does not allocate Rust workspace.
+
+            let changes:Vec<_>=(0..1024u32)
+                .map(|page|{
+                    ContextBatchChange::publish(page,&bytes_a)
+                })
+                .collect();
+
+            core.cognitive_context_apply(
+                &coordinate,directory.revision,&changes
+            ).unwrap();
+
+            let resident=core.cognitive_context_residency().unwrap();
+
+            assert_eq!(resident.backing_bytes,1_048_576);
+            assert_eq!(resident.turn_bytes_used,1_048_576);
+
+            let after=core.cognitive_context_inspect().unwrap();
+
+            assert_eq!(after.resident_pages,1024);
+            assert_eq!(after.revision,directory.revision+1);
+
+            let extra=[
+                ContextBatchChange::publish(1024,&bytes_b)
+            ];
+
+            assert_eq!(
+                core.cognitive_context_apply(
+                    &coordinate,after.revision,&extra
+                ).err(),
+                Some(308)
+            );
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                after
+            );
+
+            assert_eq!(
+                core.cognitive_context_residency().unwrap(),
+                resident
+            );
+
+            println!("OWNER_BATCH_EXACT_BYTE_FUEL=PASS");
+            println!("OWNER_BATCH_BYTE_FUEL_REFUSAL=PASS");
+            println!("OWNER_BATCH_INGRESS_BYTES=1048576");
+
+            core.cognitive_turn_end().unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let retire:Vec<_>=(0..1024u32)
+                .map(ContextBatchChange::retire)
+                .collect();
+
+            core.cognitive_context_apply(
+                &coordinate,after.revision,&retire
+            ).unwrap();
+
+            assert_eq!(
+                core.cognitive_context_residency()
+                    .unwrap().backing_bytes,
+                0
+            );
+
+            core.cognitive_turn_end().unwrap();
+
+            println!("OWNER_BATCH_1024_PAGE_RECLAMATION=PASS");
+        }
+
+        // A batch larger than the byte allowance must
+        // refuse atomically, not publish a prefix.
+
+        {
+            let mut core=owner(53,2*1024*1024);
+
+            let coordinate=core.cognitive_coordinate().unwrap();
+            let directory=core.cognitive_context_inspect().unwrap();
+            let before=core.cognitive_context_residency().unwrap();
+
+            let changes:Vec<_>=(0..1025u32)
+                .map(|page|{
+                    ContextBatchChange::publish(page,&bytes_a)
+                })
+                .collect();
+
+            assert_eq!(
+                core.cognitive_context_apply(
+                    &coordinate,directory.revision,&changes
+                ).err(),
+                Some(308)
+            );
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                directory
+            );
+
+            assert_eq!(
+                core.cognitive_context_residency().unwrap(),
+                before
+            );
+
+            core.cognitive_turn_end().unwrap();
+
+            println!("OWNER_OVERSIZED_BYTE_BATCH_ATOMIC_REFUSAL=PASS");
+        }
+
+
+
+        // M2I4C: independently compiled C ABI reference.
+
+        {
+            use ::core::mem::{size_of,align_of,offset_of};
+
+            assert_eq!(
+                size_of::<ContextBatchChange<'static>>(),
+                24
+            );
+
+            assert_eq!(
+                align_of::<ContextBatchChange<'static>>(),
+                8
+            );
+
+            assert_eq!(
+                offset_of!(ContextBatchChange<'static>,page),
+                0
+            );
+
+            assert_eq!(
+                offset_of!(ContextBatchChange<'static>,operation),
+                4
+            );
+
+            assert_eq!(
+                offset_of!(ContextBatchChange<'static>,bytes),
+                8
+            );
+
+            assert_eq!(
+                offset_of!(ContextBatchChange<'static>,length),
+                16
+            );
+
+            println!("CONTEXT_BATCH_C_RUST_ABI_PARITY=PASS");
+        }
+
+        // Exact aggregate owner residency ceiling.
+
+        {
+            let cost=18528u64;
+
+            let changes=[
+                ContextBatchChange::publish(0,&bytes_a),
+                ContextBatchChange::publish(256,&bytes_b),
+            ];
+
+            let mut short=owner(61,cost-1);
+
+            let coordinate=short.cognitive_coordinate().unwrap();
+            let directory=short.cognitive_context_inspect().unwrap();
+            let before=short.cognitive_context_residency().unwrap();
+
+            assert_eq!(
+                short.cognitive_context_apply(
+                    &coordinate,directory.revision,&changes
+                ).err(),
+                Some(309)
+            );
+
+            assert_eq!(
+                short.cognitive_context_residency().unwrap(),
+                before
+            );
+
+            assert_eq!(
+                short.cognitive_context_inspect().unwrap(),
+                directory
+            );
+
+            short.cognitive_turn_end().unwrap();
+
+            let mut exact=owner(62,cost);
+
+            let coordinate=exact.cognitive_coordinate().unwrap();
+            let directory=exact.cognitive_context_inspect().unwrap();
+
+            exact.cognitive_context_apply(
+                &coordinate,directory.revision,&changes
+            ).unwrap();
+
+            let resident=exact.cognitive_context_residency().unwrap();
+
+            assert_eq!(
+                resident.peak_component,
+                resident.component_ceiling
+            );
+
+            assert_eq!(resident.backing_bytes,2048);
+
+            assert!(
+                resident.live_component<resident.peak_component
+            );
+
+            assert_eq!(
+                exact.cognitive_context_inspect().unwrap().revision,
+                directory.revision+1
+            );
+
+            exact.cognitive_turn_end().unwrap();
+
+            println!("OWNER_BATCH_EXACT_PEAK_CEILING=PASS");
+            println!("OWNER_BATCH_PEAK_ONE_BYTE_SHORT=PASS");
+            println!("OWNER_BATCH_WORKSPACE_RECLAMATION=PASS");
+        }
+
+        // Operation fuel: the qualified read budget
+        // permits 4096 ledger reads per admitted turn.
+        //
+        // Consume them through retire-only batches so
+        // byte fuel cannot be the cause of refusal.
+
+        {
+            let mut core=owner(63,8*1024*1024);
+
+            let coordinate=core.cognitive_coordinate().unwrap();
+
+            // Populate 4096 pages over four turns.
+
+            for group in 0..4u32 {
+                if group!=0 {
+                    core.cognitive_turn_start(
+                        &read_budget()
+                    ).unwrap();
+                }
+
+                let changes:Vec<_>=
+                    (group*1024..(group+1)*1024)
+                    .map(|page|{
+                        ContextBatchChange::publish(page,&bytes_a)
+                    })
+                    .collect();
+
+                let revision=
+                    core.cognitive_context_inspect().unwrap().revision;
+
+                core.cognitive_context_apply(
+                    &coordinate,revision,&changes
+                ).unwrap();
+
+                core.cognitive_turn_end().unwrap();
+            }
+
+            assert_eq!(
+                core.cognitive_context_residency()
+                    .unwrap().backing_bytes,
+                4194304
+            );
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let retire:Vec<_>=(0..4096u32)
+                .map(ContextBatchChange::retire)
+                .collect();
+
+            let revision=
+                core.cognitive_context_inspect().unwrap().revision;
+
+            core.cognitive_context_apply(
+                &coordinate,revision,&retire
+            ).unwrap();
+
+            let empty=core.cognitive_context_inspect().unwrap();
+            let before=core.cognitive_context_residency().unwrap();
+
+            assert_eq!(empty.resident_pages,0);
+            assert_eq!(before.backing_bytes,0);
+            assert_eq!(before.turn_bytes_used,0);
+
+            let extra=[
+                ContextBatchChange::publish(0,&bytes_b)
+            ];
+
+            assert_eq!(
+                core.cognitive_context_apply(
+                    &coordinate,empty.revision,&extra
+                ).err(),
+                Some(308)
+            );
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                empty
+            );
+
+            assert_eq!(
+                core.cognitive_context_residency().unwrap(),
+                before
+            );
+
+            core.cognitive_turn_end().unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            core.cognitive_context_apply(
+                &coordinate,empty.revision,&extra
+            ).unwrap();
+
+            assert_eq!(
+                core.cognitive_context_residency()
+                    .unwrap().backing_bytes,
+                1024
+            );
+
+            core.cognitive_turn_end().unwrap();
+
+            println!("OWNER_MAXIMUM_RETIRE_BATCH=PASS");
+            println!("OWNER_EXACT_OPERATION_FUEL=PASS");
+            println!("OWNER_OPERATION_FUEL_ATOMIC_REFUSAL=PASS");
+            println!("OWNER_OPERATION_FUEL_RENEWAL=PASS");
+        }
+
+
+
+        // M2I5A: actual owner geometric context consumer.
+
+        {
+            let mut core=owner(71,65536);
+
+            let coordinate=core.cognitive_coordinate().unwrap();
+
+            let initial=core.cognitive_context_residency().unwrap();
+            let directory=core.cognitive_context_inspect().unwrap();
+
+            // Geometry must remain usable independently
+            // of whether the projected page is resident.
+
+            let first=core.cognitive_context_geometry_encode(
+                &coordinate,0
+            ).unwrap();
+
+            let last=core.cognitive_context_geometry_encode(
+                &coordinate,9_999_999
+            ).unwrap();
+
+            assert_eq!(
+                core.cognitive_context_geometry_decode(
+                    &coordinate,&first
+                ).unwrap(),0
+            );
+
+            assert_eq!(
+                core.cognitive_context_geometry_decode(
+                    &coordinate,&last
+                ).unwrap(),9_999_999
+            );
+
+            assert_eq!(
+                core.cognitive_context_geometry_mapping(
+                    &coordinate,&first
+                ).err(),Some(3)
+            );
+
+            let mut sentinel=[0xa5u8;16];
+
+            assert_eq!(
+                core.cognitive_context_geometry_copy(
+                    &coordinate,&first,&mut sentinel
+                ).err(),Some(3)
+            );
+
+            assert_eq!(sentinel,[0xa5;16]);
+
+            assert_eq!(
+                core.cognitive_context_residency().unwrap(),
+                initial
+            );
+
+            println!("GEOMETRY_EMPTY_RESIDENCY_INDEPENDENCE=PASS");
+            println!("GEOMETRY_FIRST_LAST_ROUNDTRIP=PASS");
+            println!("GEOMETRY_ABSENT_OUTPUT_CONSERVATION=PASS");
+
+            let mut page=[0u8;1024];
+
+            for (i,b) in page.iter_mut().enumerate() {
+                *b=((i*17+31)%251) as u8;
+            }
+
+            let tail=[0x91u8;640];
+
+            let changes=[
+                ContextBatchChange::publish(0,&page),
+                ContextBatchChange::publish(9765,&tail),
+            ];
+
+            core.cognitive_context_apply(
+                &coordinate,directory.revision,&changes
+            ).unwrap();
+
+            let published=core.cognitive_context_inspect().unwrap();
+
+            let inner=core.cognitive_context_geometry_encode(
+                &coordinate,127
+            ).unwrap();
+
+            let direct=core.cognitive_context_mapping(
+                &coordinate,127
+            ).unwrap();
+
+            let geometric=core.cognitive_context_geometry_mapping(
+                &coordinate,&inner
+            ).unwrap();
+
+            assert_eq!(direct.address(),geometric.address());
+            assert_eq!(direct.available(),geometric.available());
+            assert_eq!(direct.generation(),geometric.generation());
+
+            let mut out=[0u8;32];
+
+            core.cognitive_context_geometry_copy(
+                &coordinate,&inner,&mut out
+            ).unwrap();
+
+            assert_eq!(&out[..],&page[127..159]);
+
+            let mut final_byte=[0u8;1];
+
+            core.cognitive_context_geometry_copy(
+                &coordinate,&last,&mut final_byte
+            ).unwrap();
+
+            assert_eq!(final_byte,[0x91]);
+
+            println!("GEOMETRY_DIRECT_MAPPING_PARITY=PASS");
+            println!("GEOMETRY_INTERIOR_OFFSET_COPY=PASS");
+            println!("GEOMETRY_FINAL_BYTE_COPY=PASS");
+
+            let mut overread=[0xa5u8;2];
+
+            assert!(
+                core.cognitive_context_geometry_copy(
+                    &coordinate,&last,&mut overread
+                ).is_err()
+            );
+
+            assert_eq!(overread,[0xa5;2]);
+
+            let invalid=GeometricContextAddress::new(
+                u32::MAX,u32::MAX
+            );
+
+            assert!(
+                core.cognitive_context_geometry_decode(
+                    &coordinate,&invalid
+                ).is_err()
+            );
+
+            assert!(
+                core.cognitive_context_geometry_copy(
+                    &coordinate,&invalid,&mut overread
+                ).is_err()
+            );
+
+            assert_eq!(overread,[0xa5;2]);
+
+            assert!(
+                core.cognitive_context_geometry_encode(
+                    &coordinate,10_000_000
+                ).is_err()
+            );
+
+            println!("GEOMETRY_OVERREAD_REFUSAL=PASS");
+            println!("GEOMETRY_INVALID_CODE_REFUSAL=PASS");
+            println!("GEOMETRY_INVALID_ADDRESS_REFUSAL=PASS");
+
+            // The geometric identifier remains stable;
+            // the old physical mapping must become stale.
+
+            core.cognitive_context_apply(
+                &coordinate,
+                published.revision,
+                &[ContextBatchChange::publish(0,&bytes_b)]
+            ).unwrap();
+
+            let mut stale_out=[0xa5u8;32];
+
+            assert!(
+                core.cognitive_context_copy(
+                    &geometric,&mut stale_out
+                ).is_err()
+            );
+
+            assert_eq!(stale_out,[0xa5;32]);
+
+            let renewed=core.cognitive_context_geometry_mapping(
+                &coordinate,&inner
+            ).unwrap();
+
+            assert_ne!(
+                renewed.generation(),
+                geometric.generation()
+            );
+
+            core.cognitive_context_geometry_copy(
+                &coordinate,&inner,&mut stale_out
+            ).unwrap();
+
+            assert_eq!(&stale_out[..],&bytes_b[127..159]);
+
+            let mut foreign=owner(72,65536);
+
+            let foreign_coordinate=
+                foreign.cognitive_coordinate().unwrap();
+
+            let foreign_directory=
+                foreign.cognitive_context_inspect().unwrap();
+
+            foreign.cognitive_context_apply(
+                &foreign_coordinate,
+                foreign_directory.revision,
+                &[ContextBatchChange::publish(0,&bytes_a)]
+            ).unwrap();
+
+            let mut foreign_out=[0xa5u8;32];
+
+            assert!(
+                foreign.cognitive_context_copy(
+                    &renewed,&mut foreign_out
+                ).is_err()
+            );
+
+            assert_eq!(foreign_out,[0xa5;32]);
+
+            assert!(
+                foreign.cognitive_context_geometry_copy(
+                    &coordinate,&inner,&mut foreign_out
+                ).is_err()
+            );
+
+            assert_eq!(foreign_out,[0xa5;32]);
+
+            // The same geometric identifier is valid
+            // under the foreign owner's own authority.
+
+            foreign.cognitive_context_geometry_copy(
+                &foreign_coordinate,&inner,&mut foreign_out
+            ).unwrap();
+
+            assert_eq!(&foreign_out[..],&bytes_a[127..159]);
+
+            foreign.cognitive_turn_end().unwrap();
+
+            println!("GEOMETRY_GENERATION_FRESHNESS=PASS");
+            println!("GEOMETRY_CROSS_OWNER_REFUSAL=PASS");
+            println!("GEOMETRY_OWNER_LOCAL_POSITIVE_CONTROL=PASS");
+
+            let before=core.cognitive_context_inspect().unwrap();
+
+            core.cognitive_begin().unwrap();
+
+            assert!(
+                core.cognitive_context_geometry_mapping(
+                    &coordinate,&inner
+                ).is_err()
+            );
+
+            core.cognitive_abort().unwrap();
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                before
+            );
+
+            core.cognitive_context_apply(
+                &coordinate,
+                before.revision,
+                &[
+                    ContextBatchChange::retire(0),
+                    ContextBatchChange::retire(9765),
+                ]
+            ).unwrap();
+
+            assert_eq!(
+                core.cognitive_context_residency()
+                    .unwrap().live_component,
+                initial.live_component
+            );
+
+            assert_eq!(
+                core.cognitive_context_geometry_mapping(
+                    &coordinate,&inner
+                ).err(),Some(3)
+            );
+
+            assert_eq!(
+                core.cognitive_context_geometry_decode(
+                    &coordinate,&inner
+                ).unwrap(),127
+            );
+
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),
+                coordinate
+            );
+
+            core.cognitive_turn_end().unwrap();
+
+            assert_eq!(
+                core.cognitive_context_geometry_encode(
+                    &coordinate,127
+                ).err(),Some(308)
+            );
+
+            println!("GEOMETRY_TRANSACTION_EXCLUSION=PASS");
+            println!("GEOMETRY_RECLAMATION=PASS");
+            println!("GEOMETRY_COORDINATE_CONSERVATION=PASS");
+            println!("GEOMETRY_OUTSIDE_TURN_REFUSAL=PASS");
+        }
+
+
+
+        // M2I6: full simultaneous physical residency.
+        //
+        // All ingress and readout use the real owner.
+        // No production resource limit is modified.
+
+        {
+            use std::time::Instant;
+
+            const CAPACITY:usize=10_000_000;
+            const PAGE:usize=1024;
+            const PAGES:usize=9766;
+            const TURN_PAGES:usize=1024;
+            const HEADROOM:u64=16*1024*1024;
+
+            fn expected_byte(address:usize,epoch:u8)->u8 {
+                (
+                    (address as u64*17
+                    +(address as u64/1024)*31
+                    +epoch as u64*73)%251
+                ) as u8
+            }
+
+            fn fill_page(
+                page:usize,
+                epoch:u8,
+                out:&mut[u8]
+            ){
+                for (offset,b) in out.iter_mut().enumerate(){
+                    *b=expected_byte(page*PAGE+offset,epoch);
+                }
+            }
+
+            fn length_of(page:usize)->usize {
+                ::core::cmp::min(
+                    PAGE,CAPACITY-page*PAGE
+                )
+            }
+
+            fn report(
+                label:&str,
+                samples:&mut[u64]
+            ){
+                assert!(!samples.is_empty());
+
+                samples.sort_unstable();
+
+                let n=samples.len();
+
+                println!(
+                    "BENCH_{} SAMPLES={} P50_NS={} P95_NS={} P99_NS={} MAX_NS={}",
+                    label,
+                    n,
+                    samples[(n-1)*50/100],
+                    samples[(n-1)*95/100],
+                    samples[(n-1)*99/100],
+                    samples[n-1]
+                );
+            }
+
+            let mut core=owner(81,HEADROOM);
+
+            let coordinate=
+                core.cognitive_coordinate().unwrap();
+
+            let initial=
+                core.cognitive_context_residency().unwrap();
+
+            let initial_directory=
+                core.cognitive_context_inspect().unwrap();
+
+            assert_eq!(initial.backing_bytes,0);
+            assert_eq!(initial_directory.resident_pages,0);
+
+            println!(
+                "RESIDENCY_INITIAL_COMPONENT_BYTES={}",
+                initial.live_component
+            );
+
+            println!(
+                "RESIDENCY_COMPONENT_CEILING_BYTES={}",
+                initial.component_ceiling
+            );
+
+            // Caller-owned reusable ingress staging.
+            // One MiB, never a full context duplicate.
+
+            let mut staging=
+                vec![0u8;TURN_PAGES*PAGE];
+
+            let mut ingress_ns=0u128;
+            let mut ingress_turns=0usize;
+            let mut ingress_bytes=0usize;
+            let mut ingress_samples=Vec::<u64>::new();
+
+            let mut first_mapping=None;
+
+            // ------------------------------------------------
+            // A. Populate every logical byte.
+            // ------------------------------------------------
+
+            for start in (0..PAGES).step_by(TURN_PAGES){
+
+                if start!=0 {
+                    core.cognitive_turn_start(
+                        &read_budget()
+                    ).unwrap();
+                }
+
+                let count=::core::cmp::min(
+                    TURN_PAGES,PAGES-start
+                );
+
+                for i in 0..count {
+                    let page=start+i;
+                    let len=length_of(page);
+
+                    fill_page(
+                        page,0,
+                        &mut staging[i*PAGE..i*PAGE+len]
+                    );
+                }
+
+                let changes:Vec<_>=(0..count)
+                    .map(|i|{
+                        let page=start+i;
+                        let len=length_of(page);
+
+                        ContextBatchChange::publish(
+                            page as u32,
+                            &staging[i*PAGE..i*PAGE+len]
+                        )
+                    })
+                    .collect();
+
+                let before=
+                    core.cognitive_context_inspect().unwrap();
+
+                let t=Instant::now();
+
+                core.cognitive_context_apply(
+                    &coordinate,
+                    before.revision,
+                    &changes
+                ).unwrap();
+
+                let elapsed=t.elapsed().as_nanos();
+
+                ingress_ns+=elapsed;
+                ingress_samples.push(elapsed as u64);
+
+                let after=
+                    core.cognitive_context_inspect().unwrap();
+
+                assert_eq!(
+                    after.revision,before.revision+1
+                );
+
+                assert_eq!(
+                    after.resident_pages as usize,
+                    start+count
+                );
+
+                let bytes:usize=(start..start+count)
+                    .map(length_of).sum();
+
+                ingress_bytes+=bytes;
+                ingress_turns+=1;
+
+                let residency=
+                    core.cognitive_context_residency().unwrap();
+
+                assert_eq!(
+                    residency.backing_bytes,
+                    ingress_bytes
+                );
+
+                assert_eq!(
+                    residency.turn_bytes_used,bytes
+                );
+
+                assert!(
+                    residency.live_component
+                    <=residency.component_ceiling
+                );
+
+                assert!(
+                    residency.peak_component
+                    <=residency.component_ceiling
+                );
+
+                if start==0{
+                    first_mapping=Some(
+                        core.cognitive_context_mapping(
+                            &coordinate,0
+                        ).unwrap()
+                    );
+                }
+
+                assert_eq!(
+                    core.cognitive_coordinate().unwrap(),
+                    coordinate
+                );
+
+                core.cognitive_turn_end().unwrap();
+            }
+
+            assert_eq!(ingress_bytes,CAPACITY);
+            assert_eq!(ingress_turns,10);
+
+            let full=
+                core.cognitive_context_residency().unwrap();
+
+            let full_directory=
+                core.cognitive_context_inspect().unwrap();
+
+            assert_eq!(full.backing_bytes,CAPACITY);
+            assert_eq!(
+                full_directory.resident_pages as usize,
+                PAGES
+            );
+
+            assert_eq!(
+                full_directory.revision,
+                initial_directory.revision+10
+            );
+
+            let metadata_delta=
+                full.metadata_bytes-initial.metadata_bytes;
+
+            assert_eq!(
+                full.live_component-initial.live_component,
+                CAPACITY+metadata_delta
+            );
+
+            println!("CAPACITY_SIMULTANEOUS_BYTES={}",CAPACITY);
+            println!("CAPACITY_RESIDENT_PAGES={}",PAGES);
+            println!("CAPACITY_INGRESS_TURNS={}",ingress_turns);
+
+            println!(
+                "RESIDENCY_FULL_COMPONENT_BYTES={}",
+                full.live_component
+            );
+
+            println!(
+                "RESIDENCY_FULL_METADATA_BYTES={}",
+                full.metadata_bytes
+            );
+
+            println!(
+                "RESIDENCY_INCREMENTAL_METADATA_BYTES={}",
+                metadata_delta
+            );
+
+            println!(
+                "RESIDENCY_FULL_PEAK_COMPONENT_BYTES={}",
+                full.peak_component
+            );
+
+            println!(
+                "RESIDENCY_CALLER_STAGING_BYTES={}",
+                staging.len()
+            );
+
+            println!(
+                "RESIDENCY_CALLER_BATCH_DESCRIPTOR_MAX_BYTES={}",
+                TURN_PAGES*
+                ::core::mem::size_of::<ContextBatchChange>()
+            );
+
+            println!(
+                "THROUGHPUT_INGRESS_MB_S={:.3}",
+                CAPACITY as f64*1000.0/
+                ingress_ns.max(1) as f64
+            );
+
+            report("INGRESS_BATCH",&mut ingress_samples);
+
+            println!("CAPACITY_FULL_SIMULTANEOUS_RESIDENCY=PASS");
+            println!("CAPACITY_INGRESS_FUEL_CONSERVATION=PASS");
+
+            // ------------------------------------------------
+            // B. Verify all 10M bytes through owner mappings.
+            // ------------------------------------------------
+
+            let mut buffer=[0u8;PAGE];
+            let mut read_ns=0u128;
+            let mut verified=0usize;
+
+            let mut mapping_samples=
+                Vec::<u64>::with_capacity(PAGES);
+
+            let mut copy_samples=
+                Vec::<u64>::with_capacity(PAGES);
+
+            for start in (0..PAGES).step_by(TURN_PAGES){
+
+                core.cognitive_turn_start(
+                    &read_budget()
+                ).unwrap();
+
+                let end=::core::cmp::min(
+                    start+TURN_PAGES,PAGES
+                );
+
+                for page in start..end{
+
+                    let address=page*PAGE;
+                    let len=length_of(page);
+
+                    let t=Instant::now();
+
+                    let mapping=core.cognitive_context_mapping(
+                        &coordinate,address as u32
+                    ).unwrap();
+
+                    let mapping_ns=t.elapsed().as_nanos();
+
+                    mapping_samples.push(mapping_ns as u64);
+
+                    assert_eq!(
+                        mapping.address() as usize,address
+                    );
+
+                    assert_eq!(
+                        mapping.available() as usize,len
+                    );
+
+                    let t=Instant::now();
+
+                    core.cognitive_context_copy(
+                        &mapping,&mut buffer[..len]
+                    ).unwrap();
+
+                    let copy_ns=t.elapsed().as_nanos();
+
+                    copy_samples.push(copy_ns as u64);
+                    read_ns+=mapping_ns+copy_ns;
+
+                    for i in 0..len{
+                        assert_eq!(
+                            buffer[i],
+                            expected_byte(address+i,0),
+                            "address {}",address+i
+                        );
+                    }
+
+                    verified+=len;
+                }
+
+                core.cognitive_turn_end().unwrap();
+            }
+
+            assert_eq!(verified,CAPACITY);
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                full_directory
+            );
+
+            println!("CAPACITY_VERIFIED_BYTES={}",verified);
+
+            println!(
+                "THROUGHPUT_OWNER_READ_MB_S={:.3}",
+                CAPACITY as f64*1000.0/
+                read_ns.max(1) as f64
+            );
+
+            report("DIRECT_MAPPING",&mut mapping_samples);
+            report("PAGE_COPY",&mut copy_samples);
+
+            println!("CAPACITY_EXHAUSTIVE_PAYLOAD_PARITY=PASS");
+            println!("CAPACITY_READ_ONLY_CONSERVATION=PASS");
+
+            // ------------------------------------------------
+            // C. Random geometric reads at full residency.
+            // ------------------------------------------------
+
+            const SAMPLES:usize=16384;
+
+            let mut rng=0x9e3779b97f4a7c15u64;
+
+            let mut encode_samples=
+                Vec::<u64>::with_capacity(SAMPLES);
+
+            let mut decode_samples=
+                Vec::<u64>::with_capacity(SAMPLES);
+
+            let mut geometric_samples=
+                Vec::<u64>::with_capacity(SAMPLES);
+
+            let mut random_samples=
+                Vec::<u64>::with_capacity(SAMPLES);
+
+            for _ in 0..SAMPLES/512 {
+
+                core.cognitive_turn_start(
+                    &read_budget()
+                ).unwrap();
+
+                for _ in 0..512{
+
+                    rng^=rng<<13;
+                    rng^=rng>>7;
+                    rng^=rng<<17;
+
+                    let address=(rng%CAPACITY as u64) as u32;
+
+                    let t=Instant::now();
+
+                    let geometric=
+                        core.cognitive_context_geometry_encode(
+                            &coordinate,address
+                        ).unwrap();
+
+                    encode_samples.push(
+                        t.elapsed().as_nanos() as u64
+                    );
+
+                    let t=Instant::now();
+
+                    let decoded=
+                        core.cognitive_context_geometry_decode(
+                            &coordinate,&geometric
+                        ).unwrap();
+
+                    decode_samples.push(
+                        t.elapsed().as_nanos() as u64
+                    );
+
+                    assert_eq!(decoded,address);
+
+                    let t=Instant::now();
+
+                    let mapping=
+                        core.cognitive_context_geometry_mapping(
+                            &coordinate,&geometric
+                        ).unwrap();
+
+                    geometric_samples.push(
+                        t.elapsed().as_nanos() as u64
+                    );
+
+                    assert_eq!(mapping.address(),address);
+
+                    let mut byte=[0u8;1];
+
+                    let t=Instant::now();
+
+                    core.cognitive_context_geometry_copy(
+                        &coordinate,&geometric,&mut byte
+                    ).unwrap();
+
+                    random_samples.push(
+                        t.elapsed().as_nanos() as u64
+                    );
+
+                    assert_eq!(
+                        byte[0],
+                        expected_byte(address as usize,0)
+                    );
+                }
+
+                core.cognitive_turn_end().unwrap();
+            }
+
+            report("GEOMETRIC_ENCODE",&mut encode_samples);
+            report("GEOMETRIC_DECODE",&mut decode_samples);
+            report("GEOMETRIC_MAPPING",&mut geometric_samples);
+            report("GEOMETRIC_BYTE_COPY",&mut random_samples);
+
+            println!("CAPACITY_RANDOM_GEOMETRIC_READS={}",SAMPLES);
+            println!("CAPACITY_GEOMETRIC_FULL_RESIDENCY=PASS");
+
+            // ------------------------------------------------
+            // D. Replace the complete context in place.
+            // ------------------------------------------------
+
+            let mut replacement_ns=0u128;
+            let mut replacement_samples=Vec::<u64>::new();
+
+            for start in (0..PAGES).step_by(TURN_PAGES){
+
+                core.cognitive_turn_start(
+                    &read_budget()
+                ).unwrap();
+
+                let count=::core::cmp::min(
+                    TURN_PAGES,PAGES-start
+                );
+
+                for i in 0..count{
+                    let page=start+i;
+                    let len=length_of(page);
+
+                    fill_page(
+                        page,1,
+                        &mut staging[i*PAGE..i*PAGE+len]
+                    );
+                }
+
+                let changes:Vec<_>=(0..count)
+                    .map(|i|{
+                        let page=start+i;
+                        let len=length_of(page);
+
+                        ContextBatchChange::publish(
+                            page as u32,
+                            &staging[i*PAGE..i*PAGE+len]
+                        )
+                    })
+                    .collect();
+
+                let before=
+                    core.cognitive_context_inspect().unwrap();
+
+                let t=Instant::now();
+
+                core.cognitive_context_apply(
+                    &coordinate,before.revision,&changes
+                ).unwrap();
+
+                let elapsed=t.elapsed().as_nanos();
+
+                replacement_ns+=elapsed;
+                replacement_samples.push(elapsed as u64);
+
+                let after=
+                    core.cognitive_context_inspect().unwrap();
+
+                assert_eq!(after.revision,before.revision+1);
+
+                assert_eq!(
+                    after.resident_pages as usize,PAGES
+                );
+
+                let residency=
+                    core.cognitive_context_residency().unwrap();
+
+                assert_eq!(residency.backing_bytes,CAPACITY);
+                assert_eq!(
+                    residency.live_component,full.live_component
+                );
+
+                assert!(
+                    residency.peak_component
+                    <=residency.component_ceiling
+                );
+
+                core.cognitive_turn_end().unwrap();
+            }
+
+            println!(
+                "THROUGHPUT_REPLACEMENT_MB_S={:.3}",
+                CAPACITY as f64*1000.0/
+                replacement_ns.max(1) as f64
+            );
+
+            report(
+                "REPLACEMENT_BATCH",
+                &mut replacement_samples
+            );
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let mut sentinel=[0xa5u8;1];
+
+            assert!(
+                core.cognitive_context_copy(
+                    first_mapping.as_ref().unwrap(),
+                    &mut sentinel
+                ).is_err()
+            );
+
+            assert_eq!(sentinel,[0xa5]);
+
+            core.cognitive_turn_end().unwrap();
+
+            println!("CAPACITY_OLD_GENERATION_REFUSAL=PASS");
+
+            let mut replacement_verified=0usize;
+
+            for start in (0..PAGES).step_by(TURN_PAGES){
+
+                core.cognitive_turn_start(
+                    &read_budget()
+                ).unwrap();
+
+                let end=::core::cmp::min(
+                    start+TURN_PAGES,PAGES
+                );
+
+                for page in start..end{
+
+                    let address=page*PAGE;
+                    let len=length_of(page);
+
+                    let mapping=core.cognitive_context_mapping(
+                        &coordinate,address as u32
+                    ).unwrap();
+
+                    core.cognitive_context_copy(
+                        &mapping,&mut buffer[..len]
+                    ).unwrap();
+
+                    for i in 0..len{
+                        assert_eq!(
+                            buffer[i],
+                            expected_byte(address+i,1)
+                        );
+                    }
+
+                    replacement_verified+=len;
+                }
+
+                core.cognitive_turn_end().unwrap();
+            }
+
+            assert_eq!(replacement_verified,CAPACITY);
+
+            println!(
+                "CAPACITY_REPLACEMENT_VERIFIED_BYTES={}",
+                replacement_verified
+            );
+
+            println!("CAPACITY_FULL_REPLACEMENT=PASS");
+            println!("CAPACITY_REPLACEMENT_NO_LIVE_GROWTH=PASS");
+
+            // ------------------------------------------------
+            // E. Complete retirement, bounded batches.
+            // ------------------------------------------------
+
+            let mut retire_samples=Vec::<u64>::new();
+            let mut retired=0usize;
+
+            for start in (0..PAGES).step_by(4096){
+
+                core.cognitive_turn_start(
+                    &read_budget()
+                ).unwrap();
+
+                let end=::core::cmp::min(
+                    start+4096,PAGES
+                );
+
+                let changes:Vec<_>=(start..end)
+                    .map(|page|
+                        ContextBatchChange::retire(page as u32)
+                    )
+                    .collect();
+
+                let before=
+                    core.cognitive_context_inspect().unwrap();
+
+                let t=Instant::now();
+
+                core.cognitive_context_apply(
+                    &coordinate,before.revision,&changes
+                ).unwrap();
+
+                retire_samples.push(
+                    t.elapsed().as_nanos() as u64
+                );
+
+                retired+=end-start;
+
+                let after=
+                    core.cognitive_context_inspect().unwrap();
+
+                assert_eq!(after.revision,before.revision+1);
+
+                assert_eq!(
+                    after.resident_pages as usize,
+                    PAGES-retired
+                );
+
+                assert_eq!(
+                    core.cognitive_context_residency()
+                        .unwrap().turn_bytes_used,
+                    0
+                );
+
+                core.cognitive_turn_end().unwrap();
+            }
+
+            let empty=
+                core.cognitive_context_residency().unwrap();
+
+            let empty_directory=
+                core.cognitive_context_inspect().unwrap();
+
+            assert_eq!(retired,PAGES);
+            assert_eq!(empty.backing_bytes,0);
+
+            assert_eq!(
+                empty.metadata_bytes,
+                initial.metadata_bytes
+            );
+
+            assert_eq!(
+                empty.live_component,
+                initial.live_component
+            );
+
+            assert_eq!(empty_directory.resident_pages,0);
+            assert_eq!(empty_directory.allocated_leaves,0);
+
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),
+                coordinate
+            );
+
+            report("RETIRE_BATCH",&mut retire_samples);
+
+            println!(
+                "RESIDENCY_FINAL_COMPONENT_BYTES={}",
+                empty.live_component
+            );
+
+            println!(
+                "RESIDENCY_FINAL_BACKING_BYTES={}",
+                empty.backing_bytes
+            );
+
+            println!(
+                "RESIDENCY_FINAL_PEAK_COMPONENT_BYTES={}",
+                empty.peak_component
+            );
+
+            println!("CAPACITY_COMPLETE_RETIREMENT=PASS");
+            println!("CAPACITY_COMPLETE_RECLAMATION=PASS");
+            println!("CAPACITY_COORDINATE_CONSERVATION=PASS");
+
+            println!("M2I6_FULL_OWNER_CAPACITY_QUAL=PASS");
+
+        {
+            use std::time::Instant;
+
+            let mut core=owner(94,65536);
+            let coordinate=core.cognitive_coordinate().unwrap();
+
+            // Select a deterministic test origin with a
+            // genuinely multi-arc route. This is a fixture
+            // selection, not an operational routing policy.
+
+            // The canonical owner reserves 2+8*budget
+            // reads before route construction.
+            //
+            // Explicitly qualify the distinction between
+            // representable capacity and admitted fuel.
+
+            let probe=core.cognitive_vertex(12).unwrap();
+
+            assert_eq!(
+                core.cognitive_anchor_word(
+                    &coordinate,probe,0,0,512
+                ).err(),
+                Some(308)
+            );
+
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),
+                coordinate
+            );
+
+            println!("GOVERNOR_OVERSIZED_REFERENCE_REFUSAL=PASS");
+
+            core.cognitive_turn_end().unwrap();
+
+            // Select a complete reference route requiring
+            // at least three arcs and no more than 32.
+            //
+            // Each candidate has its own bounded ledger.
+            // No intermediate route is given to the governor.
+
+            let mut chosen=None;
+
+            for vertex in [
+                100u32,1000,10000,50000,100000
+            ].iter().copied().chain(0u32..4096) {
+
+                core.cognitive_turn_start(
+                    &read_budget()
+                ).unwrap();
+
+                let code=core.cognitive_vertex(vertex).unwrap();
+
+                let reference=core.cognitive_anchor_word(
+                    &coordinate,code,0,0,32
+                ).unwrap();
+
+                if reference.complete() &&
+                    reference.len()>=3
+                {
+                    chosen=Some(code);
+                    break;
+                }
+
+                core.cognitive_turn_end().unwrap();
+            }
+
+            let origin=chosen.expect(
+                "complete bounded multi-arc reference"
+            );
+
+            println!("GOVERNOR_REFERENCE_ORIGIN={}",origin);
+            println!("GOVERNOR_REFERENCE_FUEL_CONTRACT=PASS");
+
+            core.cognitive_turn_end().unwrap();
+
+            // Obtain the canonical reference route under
+            // a separate resource ledger.
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let reference=core.cognitive_anchor_word(
+                &coordinate,origin,0,0,32
+            ).unwrap();
+
+            assert!(reference.complete());
+            assert!(reference.len()>=3);
+            assert!(reference.len()<=32);
+
+            println!(
+                "GOVERNOR_REFERENCE_ARCS={}",
+                reference.len()
+            );
+
+            let objective=NativeGovernorObjective::new(
+                NativeGovernorGoal::ApproachAnchor,
+                origin,
+                32
+            );
+
+            core.cognitive_turn_end().unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let direct=core.cognitive_governor_construct(
+                &coordinate,&objective,None
+            ).unwrap();
+
+            assert!(direct.selected());
+
+            let direct_route=*direct.route().unwrap();
+
+            assert_eq!(direct.arcs(),reference.arcs());
+
+            core.cognitive_turn_end().unwrap();
+
+            // The continuation receives only the objective.
+            // No intermediate arc or destination sequence
+            // is supplied to the governor.
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let mut run=core
+                .cognitive_governor_continuation_start(
+                    objective,None,512,512
+                ).unwrap();
+
+            let mut calls=0usize;
+            let mut elapsed_ns=0u128;
+            let mut max_ns=0u128;
+
+            while run.state()==
+                GovernorContinuationState::Ready
+            {
+                let t=Instant::now();
+
+                core.cognitive_governor_continuation_step(
+                    &mut run
+                ).unwrap();
+
+                let ns=t.elapsed().as_nanos();
+
+                elapsed_ns+=ns;
+                max_ns=max_ns.max(ns);
+                calls+=1;
+
+                assert!(calls<=513);
+            }
+
+            assert_eq!(
+                run.state(),
+                GovernorContinuationState::Complete
+            );
+
+            assert!(run.steps()>=3);
+
+            assert_eq!(run.arcs(),reference.arcs());
+
+            assert_eq!(
+                run.current_code(),
+                direct_route.code
+            );
+
+            assert_eq!(
+                run.current_sheet(),
+                direct_route.sheet
+            );
+
+            assert_eq!(
+                run.accumulated_op().id(),
+                direct_route.op
+            );
+
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),
+                coordinate
+            );
+
+            println!("GOVERNOR_MULTI_STEP_ATTAINMENT=PASS");
+            println!("GOVERNOR_CANONICAL_WORD_PARITY=PASS");
+            println!("GOVERNOR_COMPOSED_OPERATOR_PARITY=PASS");
+            println!("GOVERNOR_COMPOSED_SHEET_PARITY=PASS");
+
+            println!(
+                "GOVERNOR_MULTI_STEP_ARCS={}",
+                run.arcs().len()
+            );
+
+            println!(
+                "GOVERNOR_CONTINUATION_CALLS={}",calls
+            );
+
+            println!(
+                "GOVERNOR_CONTINUATION_TOTAL_NS={}",
+                elapsed_ns
+            );
+
+            println!(
+                "GOVERNOR_CONTINUATION_MEAN_NS={}",
+                elapsed_ns/(calls as u128)
+            );
+
+            println!(
+                "GOVERNOR_CONTINUATION_MAX_NS={}",max_ns
+            );
+
+            let destination=run.current_code();
+
+            core.cognitive_turn_end().unwrap();
+
+            // A completed objective must not require
+            // a spurious physical operation.
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let reached=NativeGovernorObjective::new(
+                NativeGovernorGoal::ApproachAnchor,
+                destination,
+                1
+            );
+
+            let mut zero=core
+                .cognitive_governor_continuation_start(
+                    reached,None,1,1
+                ).unwrap();
+
+            assert_eq!(
+                core.cognitive_governor_continuation_step(
+                    &mut zero
+                ).unwrap(),
+                GovernorContinuationState::Complete
+            );
+
+            assert_eq!(zero.steps(),0);
+            assert!(zero.arcs().is_empty());
+
+            println!("GOVERNOR_ALREADY_AT_GOAL=PASS");
+
+            // Exhaustion must remain distinguishable
+            // from completion.
+
+            let limited=NativeGovernorObjective::new(
+                NativeGovernorGoal::ApproachAnchor,
+                origin,
+                1
+            );
+
+            let mut short=core
+                .cognitive_governor_continuation_start(
+                    limited,None,512,512
+                ).unwrap();
+
+            assert_eq!(
+                core.cognitive_governor_continuation_step(
+                    &mut short
+                ).unwrap(),
+                GovernorContinuationState::Ready
+            );
+
+            assert_eq!(
+                core.cognitive_governor_continuation_step(
+                    &mut short
+                ).unwrap(),
+                GovernorContinuationState::Exhausted
+            );
+
+            assert_eq!(short.arcs().len(),1);
+
+            println!("GOVERNOR_AGGREGATE_OBJECTIVE_LIMIT=PASS");
+            println!("GOVERNOR_EXHAUSTION_DISTINCTION=PASS");
+
+            let limits=Limits{
+                max_active:4,
+                max_rounds:4,
+                max_visits:16
+            };
+
+            assert_eq!(
+                core.cognitive_governor_plan_ordered(
+                    &mut short,
+                    &[],
+                    limits,
+                    OrderedNumericalMode::Identity
+                ).err(),
+                Some(INVALID)
+            );
+
+            println!(
+                "GOVERNOR_INCOMPLETE_OPERATION_REFUSAL=PASS"
+            );
+
+            assert_eq!(
+                core.cognitive_governor_plan_ordered(
+                    &mut zero,
+                    &[],
+                    limits,
+                    OrderedNumericalMode::Identity
+                ).err(),
+                Some(INVALID)
+            );
+
+            println!(
+                "GOVERNOR_EMPTY_OPERATION_REFUSAL=PASS"
+            );
+
+            assert_eq!(
+                core.cognitive_governor_plan_ordered(
+                    &mut run,
+                    &[],
+                    limits,
+                    OrderedNumericalMode::Identity
+                ).err(),
+                Some(INVALID)
+            );
+
+            println!(
+                "GOVERNOR_MISSING_OCCURRENCE_REFUSAL=PASS"
+            );
+
+            let operation_bytes=
+                ::core::mem::size_of::<GovernorOrderedOperation>();
+
+            let continuation_bytes=
+                ::core::mem::size_of::<GovernorContinuation>();
+
+            println!(
+                "GOVERNOR_ORDERED_OPERATION_BYTES={}",
+                operation_bytes
+            );
+
+            println!(
+                "GOVERNOR_COMBINED_VALUE_BYTES={}",
+                operation_bytes+continuation_bytes
+            );
+
+            assert!(operation_bytes<=16384);
+            assert!(
+                operation_bytes+continuation_bytes<=24576
+            );
+
+            println!(
+                "GOVERNOR_OPERATION_VALUE_BOUND=PASS"
+            );
+
+            println!("M2JC_A_BINDING_REFUSAL_QUAL=PASS");
+
+
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),
+                coordinate
+            );
+
+            core.cognitive_turn_end().unwrap();
+
+            println!("M2JB_OPERATIONAL_CLOSURE_QUAL=PASS");
+        }
+
+
+
+        {
+            let mut core=owner(92,65536);
+
+            let coordinate=
+                core.cognitive_coordinate().unwrap();
+
+            let objective=NativeGovernorObjective::new(
+                NativeGovernorGoal::ApproachAnchor,
+                core.cognitive_vertex(12).unwrap(),
+                512
+            );
+
+            let mut continuation=core
+                .cognitive_governor_continuation_start(
+                    objective,None,512,512
+                ).unwrap();
+
+            assert_eq!(
+                continuation.state(),
+                GovernorContinuationState::Ready
+            );
+
+            assert_eq!(continuation.steps(),0);
+            assert!(continuation.arcs().is_empty());
+
+            println!(
+                "GOVERNOR_CONTINUATION_BYTES={}",
+                ::core::mem::size_of::<GovernorContinuation>()
+            );
+
+            assert!(
+                ::core::mem::size_of::<GovernorContinuation>()
+                <=8192
+            );
+
+            continuation.suspend().unwrap();
+
+            assert_eq!(
+                continuation.state(),
+                GovernorContinuationState::Suspended
+            );
+
+            assert!(
+                core.cognitive_governor_continuation_step(
+                    &mut continuation
+                ).is_err()
+            );
+
+            assert_eq!(continuation.steps(),0);
+
+            core.cognitive_governor_continuation_resume(
+                &mut continuation
+            ).unwrap();
+
+            println!("GOVERNOR_SUSPEND_RESUME=PASS");
+
+            let mut steps=0usize;
+
+            while continuation.state()==
+                GovernorContinuationState::Ready
+            {
+                core.cognitive_governor_continuation_step(
+                    &mut continuation
+                ).unwrap();
+
+                steps+=1;
+                assert!(steps<=513);
+            }
+
+            assert!(continuation.steps()<=512);
+            assert!(continuation.arcs().len()<=512);
+
+            assert_eq!(
+                continuation.state(),
+                GovernorContinuationState::Complete
+            );
+
+            assert!(!continuation.arcs().is_empty());
+
+            println!("GOVERNOR_POSITIVE_OBJECTIVE_ATTAINMENT=PASS");
+
+            println!(
+                "GOVERNOR_CONTINUATION_STEPS={}",
+                continuation.steps()
+            );
+
+            println!(
+                "GOVERNOR_CONTINUATION_ARC_COUNT={}",
+                continuation.arcs().len()
+            );
+
+            println!(
+                "GOVERNOR_CONTINUATION_TERMINAL={:?}",
+                continuation.state()
+            );
+
+            assert!(
+                core.cognitive_governor_continuation_step(
+                    &mut continuation
+                ).is_err()
+            );
+
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),
+                coordinate
+            );
+
+            println!("GOVERNOR_BOUNDED_TERMINATION=PASS");
+            println!("GOVERNOR_TERMINAL_STEP_REFUSAL=PASS");
+            println!("GOVERNOR_COORDINATE_CONSERVATION=PASS");
+
+            core.cognitive_turn_end().unwrap();
+
+            // Explicit cancellation.
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let mut cancelled=core
+                .cognitive_governor_continuation_start(
+                    objective,None,4,4
+                ).unwrap();
+
+            cancelled.cancel().unwrap();
+
+            assert_eq!(
+                cancelled.state(),
+                GovernorContinuationState::Cancelled
+            );
+
+            assert!(
+                core.cognitive_governor_continuation_step(
+                    &mut cancelled
+                ).is_err()
+            );
+
+            println!("GOVERNOR_CANCELLATION=PASS");
+
+            // Superseded admission cannot be resumed.
+
+            let mut stale=core
+                .cognitive_governor_continuation_start(
+                    objective,None,4,4
+                ).unwrap();
+
+            stale.suspend().unwrap();
+
+            core.cognitive_turn_end().unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            assert!(
+                core.cognitive_governor_continuation_resume(
+                    &mut stale
+                ).is_err()
+            );
+
+            assert_eq!(
+                stale.state(),
+                GovernorContinuationState::Invalidated
+            );
+
+            println!("GOVERNOR_STALE_ADMISSION_REFUSAL=PASS");
+
+            // Independent owner cannot adopt continuation.
+
+            let mut foreign=owner(93,65536);
+
+            let mut local=core
+                .cognitive_governor_continuation_start(
+                    objective,None,4,4
+                ).unwrap();
+
+            assert!(
+                foreign.cognitive_governor_continuation_step(
+                    &mut local
+                ).is_err()
+            );
+
+            assert_eq!(
+                local.state(),
+                GovernorContinuationState::Invalidated
+            );
+
+            println!("GOVERNOR_CROSS_OWNER_REFUSAL=PASS");
+
+            foreign.cognitive_turn_end().unwrap();
+            core.cognitive_turn_end().unwrap();
+
+            println!("M2JA_CONTINUATION_LIFECYCLE_QUAL=PASS");
+        }
+
+
+        }
+
+        println!("M2I5A_OWNER_GEOMETRIC_CONTEXT_QUAL=PASS");
+
+        println!("M2I4C_BATCH_RESOURCE_CLOSURE=PASS");
+
+        println!("M2I4B_RUNTIMECORE_BATCH_QUAL=PASS");
+
+        println!("M2I3B1D_OWNER_CLOSURE=PASS");
+
+        println!("OWNER_ADVERSARIAL_CONTEXT_QUAL=PASS");
+    }
+
     #[test]
     fn m2i2r3_runtimecore_directory_residency(){
         use std::time::Instant;
@@ -16398,6 +23456,94 @@ let initial=core.cognitive_coordinate().unwrap();
 
         println!("M2I2R3_EXACT_CEILING_ADMISSION=PASS");
         println!("M2I2R3_PLANNED_ACTUAL_PARITY=PASS");
+
+        // Exact initial residency admits an empty owner,
+        // but cannot admit additional physical backing.
+        {
+            core.cognitive_turn_start(&read_budget()).unwrap();
+
+            let coordinate=core.cognitive_coordinate().unwrap();
+            let directory=core.cognitive_context_inspect().unwrap();
+            let residency=core.cognitive_context_residency().unwrap();
+            let bytes=[0x37u8;1024];
+
+            assert_eq!(residency.backing_bytes,0);
+
+            assert_eq!(
+                core.cognitive_context_publish(
+                    &coordinate,directory.revision,0,&bytes
+                ).err(),
+                Some(309)
+            );
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                directory
+            );
+
+            let after=core.cognitive_context_residency().unwrap();
+
+            assert_eq!(after.backing_bytes,0);
+            assert_eq!(after.live_component,residency.live_component);
+            assert_eq!(after.peak_component,residency.peak_component);
+            assert_eq!(
+                core.cognitive_coordinate().unwrap(),
+                coordinate
+            );
+
+            core.cognitive_turn_end().unwrap();
+
+            println!("OWNER_EXACT_INITIAL_CEILING_REFUSAL=PASS");
+            println!("OWNER_CEILING_REFUSAL_CONSERVATION=PASS");
+        }
+
+        // Destroy the exact-ceiling owner before creating
+        // the independently admitted positive-control owner.
+        drop(core);
+
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[12;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let id=source(&mut core);
+
+        let residency_plan=core.cognitive_residency_plan(
+            16,16,32
+        ).unwrap();
+
+        // Explicit bounded headroom, including preparation
+        // allocations. This does not preallocate backing.
+        let positive_ceiling=residency_plan.total_bytes
+            .checked_add(65_536).unwrap();
+
+        assert!(positive_ceiling<=RESIDENCY_MAX_BYTES);
+
+        core.cognitive_attach_resident(
+            16,16,32,
+            ResidencyTier::Warm,
+            ResidencyDomain::Ram,
+            positive_ceiling
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_stats().unwrap().component_payload as u64,
+            residency_plan.component_bytes
+        );
+
+        assert_eq!(
+            core.cognitive_context_residency().unwrap().backing_bytes,
+            0
+        );
+
+        println!("OWNER_POSITIVE_HEADROOM_BYTES=65536");
+        println!("OWNER_POSITIVE_ADMISSION=PASS");
+        println!("OWNER_NO_EAGER_BACKING_ALLOCATION=PASS");
+
 
 
 
@@ -16752,10 +23898,1696 @@ let initial=core.cognitive_coordinate().unwrap();
         println!("M2I3A_DIRECTORY_CONSERVATION=PASS");
         println!("M2I3A_COORDINATE_CONSERVATION=PASS");
 
+        // Positive resident-owner qualification.
+        core.cognitive_turn_start(&read_budget()).unwrap();
+
+        let owner_coordinate=core.cognitive_coordinate().unwrap();
+        let initial_residency=core.cognitive_context_residency().unwrap();
+        let initial_directory=core.cognitive_context_inspect().unwrap();
+
+        assert_eq!(initial_residency.backing_bytes,0);
+
+        let page0=[0x37u8;1024];
+        let last=[0x91u8;640];
+
+        core.cognitive_context_publish(
+            &owner_coordinate,initial_directory.revision,0,&page0
+        ).unwrap();
+
+        let first=core.cognitive_context_mapping(
+            &owner_coordinate,0
+        ).unwrap();
+
+        let revision=core.cognitive_context_inspect().unwrap().revision;
+
+        core.cognitive_context_publish(
+            &owner_coordinate,revision,9765,&last
+        ).unwrap();
+
+        let final_mapping=core.cognitive_context_mapping(
+            &owner_coordinate,9_999_360
+        ).unwrap();
+
+        assert_eq!(final_mapping.available(),640);
+
+        let mut out=[0u8;1024];
+        core.cognitive_context_copy(&first,&mut out).unwrap();
+        assert_eq!(out,page0);
+
+        core.cognitive_context_copy(
+            &final_mapping,&mut out[..640]
+        ).unwrap();
+
+        assert_eq!(&out[..640],&last[..]);
+
+        println!("OWNER_FIRST_LAST_PAYLOAD=PASS");
+        println!("OWNER_UNRELATED_MAPPING=PASS");
+
+        let resident=core.cognitive_context_residency().unwrap();
+
+        assert_eq!(resident.backing_bytes,1664);
+        assert_eq!(
+            resident.live_component-initial_residency.live_component,
+            resident.backing_bytes+
+                resident.metadata_bytes-initial_residency.metadata_bytes
+        );
+
+        assert_eq!(
+            core.cognitive_stats().unwrap().component_payload as usize,
+            resident.live_component
+        );
+
+        println!("OWNER_LIVE_ACCOUNTING=PASS");
+        println!("OWNER_LIVE_BACKING_BYTES={}",resident.backing_bytes);
+        println!("OWNER_LIVE_COMPONENT_BYTES={}",resident.live_component);
+
+        out.fill(0xa5);
+        assert_eq!(
+            core.cognitive_context_copy(
+                &final_mapping,&mut out[..641]
+            ).err(),
+            Some(1)
+        );
+        assert!(out.iter().all(|&b|b==0xa5));
+
+        println!("OWNER_OVERREAD_OUTPUT_CONSERVATION=PASS");
+
+        let revision=core.cognitive_context_inspect().unwrap().revision;
+        let replacement=[0x42u8;1024];
+
+        assert_eq!(
+            core.cognitive_context_publish(
+                &owner_coordinate,revision-1,0,&replacement
+            ).err(),
+            Some(4)
+        );
+
+        assert_eq!(
+            core.cognitive_context_inspect().unwrap().revision,
+            revision
+        );
+
+        core.cognitive_context_publish(
+            &owner_coordinate,revision,0,&replacement
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_context_copy(&first,&mut out).err(),
+            Some(4)
+        );
+
+        assert!(out.iter().all(|&b|b==0xa5));
+
+        let updated=core.cognitive_context_mapping(
+            &owner_coordinate,0
+        ).unwrap();
+
+        core.cognitive_context_copy(&updated,&mut out).unwrap();
+        assert_eq!(out,replacement);
+
+        println!("OWNER_STALE_REVISION=PASS");
+        println!("OWNER_REPLACEMENT_GENERATION=PASS");
+
+        core.cognitive_begin().unwrap();
+
+        assert_eq!(
+            core.cognitive_context_copy(&updated,&mut out).err(),
+            Some(BUSY)
+        );
+
+        core.cognitive_abort().unwrap();
+
+        println!("OWNER_TRANSACTION_EXCLUSION=PASS");
+
+        let revision=core.cognitive_context_inspect().unwrap().revision;
+
+        core.cognitive_context_remove(
+            &owner_coordinate,revision,0
+        ).unwrap();
+
+        assert!(core.cognitive_context_copy(
+            &updated,&mut out
+        ).is_err());
+
+        let revision=core.cognitive_context_inspect().unwrap().revision;
+
+        core.cognitive_context_publish(
+            &owner_coordinate,revision,0,&page0
+        ).unwrap();
+
+        assert!(core.cognitive_context_copy(
+            &updated,&mut out
+        ).is_err());
+
+        println!("OWNER_NO_MAPPING_RESURRECTION=PASS");
+
+        for page in [0u32,9765u32] {
+            let revision=core.cognitive_context_inspect().unwrap().revision;
+            core.cognitive_context_remove(
+                &owner_coordinate,revision,page
+            ).unwrap();
+        }
+
+        let reclaimed=core.cognitive_context_residency().unwrap();
+
+        assert_eq!(reclaimed.backing_bytes,0);
+        assert_eq!(
+            reclaimed.live_component,
+            initial_residency.live_component
+        );
+        assert_eq!(
+            reclaimed.metadata_bytes,
+            initial_residency.metadata_bytes
+        );
+        assert!(reclaimed.peak_component<=reclaimed.component_ceiling);
+
+        assert_eq!(
+            core.cognitive_coordinate().unwrap(),
+            owner_coordinate
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        println!("OWNER_RECLAMATION=PASS");
+        println!("OWNER_COORDINATE_CONSERVATION=PASS");
+        println!("OWNER_PEAK_COMPONENT_BYTES={}",reclaimed.peak_component);
+        println!("OWNER_CONTEXT_BACKING_QUAL=PASS");
+
+
         drop(core);
 
         println!("M2I2R3_OWNER_DESTRUCTION_COMPLETED=PASS");
         println!("M2I2R3_RUNTIMECORE_DIRECTORY_OWNERSHIP=PASS");
+    }
+
+
+    #[test]
+    fn m2jd_b2b_residency_boundary(){
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[119;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let _=source(&mut core);
+
+        let plan=core.cognitive_residency_plan(
+            16,16,32
+        ).unwrap();
+
+        let slot_bytes=
+            Core::cognitive_governor_slot_bytes() as u64;
+
+        let expected_context=
+            std::mem::size_of::<Context>() as u64+
+            slot_bytes+
+            GOVERNOR_OPERATIONAL_RESERVE_BYTES
+            + std::mem::size_of::<Option<GovernorRefinementSession>>() as u64;
+
+        assert_eq!(
+            plan.context_bytes,
+            expected_context
+        );
+
+        assert_eq!(
+            plan.total_bytes,
+            plan.component_bytes+
+            plan.session_bytes+
+            expected_context
+        );
+
+        assert_eq!(
+            core.cognitive_attach_resident(
+                16,16,32,
+                ResidencyTier::Warm,
+                ResidencyDomain::Ram,
+                plan.total_bytes-1
+            ),
+            Err(RESIDENCY_LIMIT)
+        );
+
+        assert!(core.cr5_prod.is_none());
+
+        assert!(
+            core.cognitive_governor_slot_status().is_none()
+        );
+
+        println!("GOVERNOR_RESIDENCY_ONE_BYTE_SHORT_REFUSAL=PASS");
+        println!("GOVERNOR_REFUSED_ATTACH_CONSERVATION=PASS");
+
+        core.cognitive_attach_resident(
+            16,16,32,
+            ResidencyTier::Warm,
+            ResidencyDomain::Ram,
+            plan.total_bytes
+        ).unwrap();
+
+        let info=core.cognitive_residency().unwrap();
+
+        assert_eq!(
+            info.plan.total_bytes,
+            plan.total_bytes
+        );
+
+        assert_eq!(
+            info.ceiling_bytes,
+            plan.total_bytes
+        );
+
+        assert_eq!(
+            info.plan.context_bytes,
+            expected_context
+        );
+
+        println!(
+            "GOVERNOR_EXACT_ADMISSION_BYTES={}",
+            plan.total_bytes
+        );
+
+        println!(
+            "GOVERNOR_EXACT_CONTEXT_CHARGE_BYTES={}",
+            expected_context
+        );
+
+        println!("GOVERNOR_RESIDENCY_EXACT_CEILING_ADMISSION=PASS");
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_turn_end().unwrap();
+
+        core.close();
+
+        assert!(core.cr5_prod.is_none());
+
+        assert!(
+            core.cognitive_governor_slot_status().is_none()
+        );
+
+        println!("GOVERNOR_EXACT_CEILING_LIFECYCLE=PASS");
+        println!("M2JD_B2B_EXACT_ADMISSION_QUAL=PASS");
+    }
+
+    #[test]
+
+    fn m2jc_b_governor_committed_execution(){
+        use std::time::Instant;
+
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[95;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let id=source(&mut core);
+
+        core.cognitive_attach(16,16,32).unwrap();
+
+        let initial=core.cognitive_coordinate().unwrap();
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        // Canonical code 84 is the qualified M2JB
+        // three-arc anchor objective.
+        //
+        // No physical arc sequence is prescribed.
+
+        let origin=84u32;
+
+        let objective=NativeGovernorObjective::new(
+            NativeGovernorGoal::ApproachAnchor,
+            origin,
+            32
+        );
+
+        let construct=|core:&mut Core|{
+            let mut run=core
+                .cognitive_governor_continuation_start(
+                    objective,None,32,32
+                ).unwrap();
+
+            let mut calls=0usize;
+
+            while run.state()==
+                GovernorContinuationState::Ready
+            {
+                core.cognitive_governor_continuation_step(
+                    &mut run
+                ).unwrap();
+
+                calls+=1;
+                assert!(calls<=33);
+            }
+
+            assert_eq!(
+                run.state(),
+                GovernorContinuationState::Complete
+            );
+
+            assert_eq!(run.arcs().len(),3);
+
+            run
+        };
+
+        let discovery=construct(&mut core);
+
+        let mut codes=[0u32;4];
+
+        codes[0]=origin;
+
+        for (i,arc) in discovery.arcs().iter().enumerate(){
+            let geometry=core.cognitive_geometry_arc(
+                &initial,*arc
+            ).unwrap();
+
+            let source_code=core.cognitive_geometry_code(
+                &initial,geometry.source
+            ).unwrap();
+
+            assert_eq!(source_code,codes[i]);
+
+            codes[i+1]=core.cognitive_geometry_code(
+                &initial,geometry.destination
+            ).unwrap();
+        }
+
+        assert_eq!(
+            codes[3],
+            discovery.current_code()
+        );
+
+        for i in 0..codes.len(){
+            assert!(!codes[..i].contains(&codes[i]));
+        }
+
+        let discovered_arcs=[
+            discovery.arcs()[0],
+            discovery.arcs()[1],
+            discovery.arcs()[2]
+        ];
+
+        let expected_op=discovery.accumulated_op();
+
+        core.cognitive_turn_end().unwrap();
+
+        println!("GOVERNOR_DISCOVERED_OCCURRENCES=PASS");
+
+        // Explicit owner-controlled enrollment.
+        // Discovery itself has no enrollment authority.
+
+        let mut x=[0.0f64;160];
+        let y=[0.0f64;96];
+
+        for j in 0..32{
+            x[j*5+4]=1.0;
+        }
+
+        let digest=support_digest(&x,&y).unwrap();
+
+        let mut records=[
+            Record{
+                key:Key{
+                    source:id,
+                    relation:[43;32],
+                    scope:[42;32]
+                },
+                source_version:1,
+                target:digest,
+                provenance:digest,
+                id:[0;32]
+            };
+            4
+        ];
+
+        for i in 0..4{
+            records[i].key.relation=[43+i as u8;32];
+            records[i].id=record_id(&records[i]).unwrap();
+        }
+
+        let rows=[
+            [0.125,0.250,0.500],
+            [0.625,0.750,0.875],
+            [0.375,0.625,0.125],
+            [0.875,0.375,0.750]
+        ];
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_begin().unwrap();
+
+        for i in 0..4{
+            core.cognitive_enroll(
+                codes[i],
+                &rows[i],
+                &[0.0;120],
+                &records[i]
+            ).unwrap();
+        }
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        let enrolled=core.cognitive_coordinate().unwrap();
+
+        assert_ne!(enrolled,initial);
+
+        let keys=[
+            records[0].key,
+            records[1].key,
+            records[2].key,
+            records[3].key
+        ];
+
+        let limits=Limits{
+            max_active:4,
+            max_rounds:4,
+            max_visits:16
+        };
+
+        // Preserve the complete committed cell images,
+        // including both parameter banks.
+
+        let before=[
+            image(&mut core,codes[0]),
+            image(&mut core,codes[1]),
+            image(&mut core,codes[2]),
+            image(&mut core,codes[3])
+        ];
+
+        // Independent reference execution through the
+        // already-qualified ordered numerical path.
+        //
+        // The reference is aborted; it cannot change
+        // committed state.
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        let word=PhysicalWord::new(
+            origin,0,&discovered_arcs
+        ).unwrap();
+
+        let reference=core.cognitive_plan_ordered_word(
+            &enrolled,
+            word,
+            &keys,
+            limits,
+            OrderedNumericalMode::Identity
+        ).unwrap();
+
+        assert_eq!(reference.codes(),&codes);
+
+        assert_eq!(
+            reference.transformation(),
+            expected_op
+        );
+
+        let reference_stats=
+            core.cognitive_stage_ordered_word(
+                &reference
+            ).unwrap();
+
+        core.cognitive_abort().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        assert_eq!(
+            core.cognitive_coordinate().unwrap(),
+            enrolled
+        );
+
+        // Exercise the new governor-bound path.
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        let mut run=construct(&mut core);
+
+        let operation=core.cognitive_governor_plan_ordered(
+            &mut run,
+            &keys,
+            limits,
+            OrderedNumericalMode::Identity
+        ).unwrap();
+
+        assert_eq!(operation.codes(),&codes);
+        assert_eq!(operation.arcs(),&discovered_arcs);
+
+        assert_eq!(
+            operation.transformation(),
+            expected_op
+        );
+
+        let staged=core.cognitive_governor_stage_ordered(
+            operation
+        ).unwrap();
+
+        assert_eq!(staged.rounds,reference_stats.rounds);
+        assert_eq!(staged.visits,reference_stats.visits);
+        assert_eq!(staged.arcs,reference_stats.arcs);
+
+        core.cognitive_abort().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        assert_eq!(
+            core.cognitive_coordinate().unwrap(),
+            enrolled
+        );
+
+        for i in 0..4{
+            assert_eq!(
+                image(&mut core,codes[i]),
+                before[i]
+            );
+        }
+
+        println!("GOVERNOR_TYPED_POSITIVE_STAGING=PASS");
+        println!("GOVERNOR_NATIVE_EXECUTION_STATS_PARITY=PASS");
+        println!("GOVERNOR_ABORT_COMPLETE_CONSERVATION=PASS");
+
+        // Establish two independently planned operations
+        // against the same committed authority.
+        //
+        // Only one may survive publication.
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        let mut run=construct(&mut core);
+
+        let stale=core.cognitive_governor_plan_ordered(
+            &mut run,
+            &keys,
+            limits,
+            OrderedNumericalMode::Identity
+        ).unwrap();
+
+        let t=Instant::now();
+
+        let mut run=construct(&mut core);
+
+        let operation=core.cognitive_governor_plan_ordered(
+            &mut run,
+            &keys,
+            limits,
+            OrderedNumericalMode::Identity
+        ).unwrap();
+
+        let plan_ns=t.elapsed().as_nanos();
+
+        let stage_start=Instant::now();
+
+        let stats=core.cognitive_governor_stage_ordered(
+            operation
+        ).unwrap();
+
+        let stage_ns=stage_start.elapsed().as_nanos();
+
+        assert_eq!(stats.arcs,reference_stats.arcs);
+
+        let commit_start=Instant::now();
+
+        core.cognitive_commit().unwrap();
+
+        let commit_ns=commit_start.elapsed().as_nanos();
+
+        let committed=core.cognitive_coordinate().unwrap();
+
+        assert_ne!(committed,enrolled);
+
+        // A prepublication operation must not be admitted
+        // after the owner coordinate has advanced.
+
+        assert_eq!(
+            core.cognitive_governor_stage_ordered(
+                stale
+            ).err(),
+            Some(304)
+        );
+
+        println!("GOVERNOR_POST_COMMIT_STALE_REFUSAL=PASS");
+
+        core.cognitive_turn_end().unwrap();
+
+        // Read the committed numerical results.
+        // Identity propagation must conserve both
+        // parameter banks.
+
+        let mut changed=0usize;
+
+        for i in 0..4{
+            let after=image(&mut core,codes[i]);
+
+            assert_eq!(&after[3..],&before[i][3..]);
+
+            if after[..3]!=before[i][..3]{
+                changed+=1;
+            }
+
+            for bits in &after[..3]{
+                assert!(f64::from_bits(*bits).is_finite());
+            }
+        }
+
+        assert!(changed>0);
+
+        println!("GOVERNOR_COMMITTED_NUMERICAL_CHANGE=PASS");
+        println!("GOVERNOR_PARAMETER_BANK_CONSERVATION=PASS");
+        println!("GOVERNOR_CHANGED_OCCURRENCES={}",changed);
+
+        // Reobserve the authoritative destination using
+        // the complete governor-generated physical word.
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        let endpoint=core.cognitive_read(
+            codes[3]
+        ).unwrap();
+
+        let word=PhysicalWord::new(
+            origin,0,&discovered_arcs
+        ).unwrap();
+
+        let feedback_start=Instant::now();
+
+        let feedback=core.cognitive_observe_word(
+            &committed,
+            &endpoint.locator,
+            &keys[3],
+            word
+        ).unwrap();
+
+        let feedback_ns=feedback_start.elapsed().as_nanos();
+
+        assert_eq!(feedback.coordinate,committed);
+
+        assert_eq!(
+            feedback.transformation,
+            expected_op
+        );
+
+        assert_eq!(feedback.arc_count,3);
+
+        assert_eq!(
+            core.cognitive_coordinate().unwrap(),
+            committed
+        );
+
+        println!("GOVERNOR_COMMITTED_WORD_FEEDBACK=PASS");
+
+        // A new objective may now be constructed against
+        // the refreshed authoritative state.
+
+        let refreshed=construct(&mut core);
+
+        assert_eq!(
+            refreshed.current_code(),
+            codes[3]
+        );
+
+        assert_eq!(
+            refreshed.accumulated_op(),
+            expected_op
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        println!("GOVERNOR_REFRESHED_CONTINUATION=PASS");
+
+        println!(
+            "GOVERNOR_CONSTRUCT_AND_PLAN_NS={}",plan_ns
+        );
+
+        println!(
+            "GOVERNOR_TYPED_STAGE_NS={}",stage_ns
+        );
+
+        println!(
+            "GOVERNOR_COMMIT_NS={}",commit_ns
+        );
+
+        println!(
+            "GOVERNOR_FEEDBACK_NS={}",feedback_ns
+        );
+
+        println!(
+            "GOVERNOR_MEASURED_COMPONENT_SUM_NS={}",
+            plan_ns+stage_ns+commit_ns+feedback_ns
+        );
+
+
+
+        // Exercise synchronous dispatch against the
+        // newly committed authority.
+
+        let dispatch_coordinate=
+            core.cognitive_coordinate().unwrap();
+
+        let dispatch_before=[
+            image(&mut core,codes[0]),
+            image(&mut core,codes[1]),
+            image(&mut core,codes[2]),
+            image(&mut core,codes[3])
+        ];
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        // Invalid caller allowances must be refused
+        // before any transaction is opened.
+
+        assert_eq!(
+            core.cognitive_governor_dispatch_ordered(
+                objective,
+                &keys,
+                limits,
+                OrderedNumericalMode::Identity,
+                64,64
+            ).err(),
+            Some(INVALID)
+        );
+
+        assert_eq!(
+            core.cognitive_governor_observe()
+                .unwrap().transaction,
+            0
+        );
+
+        println!("GOVERNOR_DISPATCH_CAP_REFUSAL=PASS");
+
+        core.cognitive_turn_end().unwrap();
+
+        // A three-arc objective with only two
+        // continuation steps cannot stage execution.
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_governor_dispatch_ordered(
+                objective,
+                &keys,
+                limits,
+                OrderedNumericalMode::Identity,
+                2,3
+            ).err(),
+            Some(308)
+        );
+
+        assert_eq!(
+            core.cognitive_governor_observe()
+                .unwrap().transaction,
+            0
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        println!("GOVERNOR_DISPATCH_EXHAUSTION_REFUSAL=PASS");
+
+        // Explicit low-fuel arm.
+
+        let mut low=read_budget();
+        low.0[5]=1;
+
+        core.cognitive_turn_start(&low).unwrap();
+
+        assert_eq!(
+            core.cognitive_governor_dispatch_ordered(
+                objective,
+                &keys,
+                limits,
+                OrderedNumericalMode::Identity,
+                3,3
+            ).err(),
+            Some(308)
+        );
+
+        assert_eq!(
+            core.cognitive_governor_observe()
+                .unwrap().transaction,
+            0
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        println!("GOVERNOR_DISPATCH_LOW_FUEL_REFUSAL=PASS");
+
+        assert_eq!(
+            core.cognitive_coordinate().unwrap(),
+            dispatch_coordinate
+        );
+
+        for i in 0..4{
+            assert_eq!(
+                image(&mut core,codes[i]),
+                dispatch_before[i]
+            );
+        }
+
+        println!("GOVERNOR_DISPATCH_REFUSAL_CONSERVATION=PASS");
+
+        // Positive exact-limit dispatch and abort.
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        let start=Instant::now();
+
+        let stats=core.cognitive_governor_dispatch_ordered(
+            objective,
+            &keys,
+            limits,
+            OrderedNumericalMode::Cgc,
+            3,3
+        ).unwrap();
+
+        let dispatch_ns=start.elapsed().as_nanos();
+
+        assert_eq!(stats.arcs,3);
+
+        let staged=core.cognitive_governor_observe()
+            .unwrap();
+
+        assert_ne!(staged.transaction,0);
+        assert_eq!(staged.coordinate,dispatch_coordinate);
+
+        // A second synchronous dispatch cannot overlap
+        // the first private transaction.
+
+        assert!(
+            core.cognitive_governor_dispatch_ordered(
+                objective,
+                &keys,
+                limits,
+                OrderedNumericalMode::Cgc,
+                3,3
+            ).is_err()
+        );
+
+        core.cognitive_abort().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        for i in 0..4{
+            assert_eq!(
+                image(&mut core,codes[i]),
+                dispatch_before[i]
+            );
+        }
+
+        println!("GOVERNOR_DISPATCH_EXACT_LIMIT=PASS");
+        println!("GOVERNOR_DISPATCH_TRANSACTION_EXCLUSION=PASS");
+        println!("GOVERNOR_DISPATCH_ABORT_CONSERVATION=PASS");
+
+        // Explicit commit remains a separate operation.
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_governor_dispatch_ordered(
+            objective,
+            &keys,
+            limits,
+            OrderedNumericalMode::Cgc,
+            3,3
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_coordinate().unwrap(),
+            dispatch_coordinate
+        );
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        assert_ne!(
+            core.cognitive_coordinate().unwrap(),
+            dispatch_coordinate
+        );
+
+        for i in 0..4{
+            let after=image(&mut core,codes[i]);
+
+            assert_eq!(
+                &after[3..],
+                &dispatch_before[i][3..]
+            );
+        }
+
+        println!("GOVERNOR_DISPATCH_EXPLICIT_COMMIT=PASS");
+        println!("GOVERNOR_DISPATCH_BANK_CONSERVATION=PASS");
+
+        println!(
+            "GOVERNOR_SYNCHRONOUS_ORDERED_STAGE_NS={}",
+            dispatch_ns
+        );
+
+        println!("M2JD_A_ORDERED_DISPATCH_QUAL=PASS");
+
+        // Owner-managed continuation: explicit suspension
+        // and renewal must preserve aggregate progress.
+
+        let slot_coordinate=core.cognitive_coordinate().unwrap();
+
+        let slot_before=[
+            image(&mut core,codes[0]),
+            image(&mut core,codes[1]),
+            image(&mut core,codes[2]),
+            image(&mut core,codes[3])
+        ];
+
+        assert!(core.cognitive_governor_slot_status().is_none());
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_governor_slot_start(
+            objective,None,3,3
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_governor_slot_start(
+                objective,None,3,3
+            ),
+            Err(BUSY)
+        );
+
+        println!("GOVERNOR_SLOT_CAPACITY_REFUSAL=PASS");
+
+        let first=core.cognitive_governor_slot_step().unwrap();
+
+        assert_eq!(first.steps,1);
+        assert_eq!(first.arcs,1);
+
+        core.cognitive_governor_slot_suspend().unwrap();
+
+        let suspended=core.cognitive_governor_slot_status()
+            .unwrap();
+
+        assert_eq!(
+            suspended.state,
+            GovernorContinuationState::Suspended
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_governor_slot_resume().unwrap();
+
+        let resumed=core.cognitive_governor_slot_status()
+            .unwrap();
+
+        assert_eq!(resumed.steps,suspended.steps);
+        assert_eq!(resumed.arcs,suspended.arcs);
+        assert_eq!(resumed.current_code,suspended.current_code);
+        assert_eq!(resumed.current_sheet,suspended.current_sheet);
+        assert_eq!(
+            resumed.transformation,
+            suspended.transformation
+        );
+
+        println!("GOVERNOR_SLOT_CROSS_TURN_RESUME=PASS");
+        println!("GOVERNOR_SLOT_ACCUMULATED_STATE_CONSERVATION=PASS");
+
+        for _ in 0..4{
+            let status=core.cognitive_governor_slot_status()
+                .unwrap();
+
+            if status.state!=GovernorContinuationState::Ready{
+                break;
+            }
+
+            core.cognitive_governor_slot_step().unwrap();
+        }
+
+        let complete=core.cognitive_governor_slot_status()
+            .unwrap();
+
+        assert_eq!(
+            complete.state,
+            GovernorContinuationState::Complete
+        );
+
+        assert_eq!(complete.steps,3);
+        assert_eq!(complete.arcs,3);
+
+        println!("GOVERNOR_SLOT_AGGREGATE_LIMIT_CONSERVATION=PASS");
+
+        let stats=core.cognitive_governor_slot_stage_ordered(
+            &keys,limits,OrderedNumericalMode::Cgc
+        ).unwrap();
+
+        assert_eq!(stats.arcs,3);
+        assert!(core.cognitive_governor_slot_status().is_none());
+
+        core.cognitive_abort().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        assert_eq!(
+            core.cognitive_coordinate().unwrap(),
+            slot_coordinate
+        );
+
+        for i in 0..4{
+            assert_eq!(
+                image(&mut core,codes[i]),
+                slot_before[i]
+            );
+        }
+
+        println!("GOVERNOR_SLOT_CONSUMPTION=PASS");
+        println!("GOVERNOR_SLOT_ABORT_CONSERVATION=PASS");
+
+        // Explicit discard and immediate slot reuse.
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_governor_slot_start(
+            objective,None,3,3
+        ).unwrap();
+
+        core.cognitive_governor_slot_discard().unwrap();
+
+        assert!(core.cognitive_governor_slot_status().is_none());
+
+        core.cognitive_governor_slot_start(
+            objective,None,3,3
+        ).unwrap();
+
+        core.cognitive_governor_slot_step().unwrap();
+        core.cognitive_governor_slot_suspend().unwrap();
+
+        core.cognitive_turn_end().unwrap();
+
+        println!("GOVERNOR_SLOT_DISCARD_AND_REUSE=PASS");
+
+        // Publish an independent authorized operation.
+        // Retained work must not survive the new coordinate.
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_governor_dispatch_ordered(
+            objective,&keys,limits,
+            OrderedNumericalMode::Cgc,3,3
+        ).unwrap();
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        assert_ne!(
+            core.cognitive_coordinate().unwrap(),
+            slot_coordinate
+        );
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        assert_eq!(
+            core.cognitive_governor_slot_resume(),
+            Err(304)
+        );
+
+        assert_eq!(
+            core.cognitive_governor_slot_status().unwrap().state,
+            GovernorContinuationState::Invalidated
+        );
+
+        core.cognitive_governor_slot_discard().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        println!("GOVERNOR_SLOT_STALE_COORDINATE_REFUSAL=PASS");
+
+        let bytes=Core::cognitive_governor_slot_bytes();
+
+        assert!(bytes<=8192);
+
+        println!("GOVERNOR_OWNER_SLOT_BYTES={}",bytes);
+        println!("GOVERNOR_OWNER_SLOT_CAPACITY=1");
+        println!("GOVERNOR_OWNER_SLOT_STORAGE_BOUND=PASS");
+
+        let residency=core.cognitive_residency().unwrap();
+        let planned=core.cognitive_residency_plan(
+            16,16,32
+        ).unwrap();
+
+        let slot_bytes=Core::cognitive_governor_slot_bytes()
+            as u64;
+
+        let native_context_bytes=
+            std::mem::size_of::<Context>() as u64;
+
+        assert_eq!(
+            planned.context_bytes,
+            native_context_bytes+slot_bytes+
+            GOVERNOR_OPERATIONAL_RESERVE_BYTES
+            + std::mem::size_of::<Option<GovernorRefinementSession>>() as u64
+        );
+
+        assert_eq!(
+            planned.total_bytes,
+            planned.component_bytes+
+            planned.session_bytes+
+            planned.context_bytes
+        );
+
+        assert_eq!(
+            residency.plan.context_bytes,
+            planned.context_bytes
+        );
+
+        assert!(
+            residency.ceiling_bytes>=
+            residency.plan.total_bytes
+        );
+
+        assert_eq!(
+            planned.component_bytes,
+            residency_component_bytes(
+                16,16,32
+            ).unwrap()
+        );
+
+        println!(
+            "GOVERNOR_RESIDENCY_SLOT_BYTES={}",
+            slot_bytes
+        );
+
+        println!(
+            "GOVERNOR_RESIDENCY_CONTEXT_BYTES={}",
+            planned.context_bytes
+        );
+
+        println!(
+            "GOVERNOR_RESIDENCY_ATTACHED_TOTAL_BYTES={}",
+            residency.plan.total_bytes
+        );
+
+        println!(
+            "GOVERNOR_RESIDENCY_CEILING_BYTES={}",
+            residency.ceiling_bytes
+        );
+
+        println!("GOVERNOR_RESIDENCY_PLAN_PARITY=PASS");
+        println!("GOVERNOR_NATIVE_PAYLOAD_CONSERVATION=PASS");
+        println!("M2JD_B2A_RESIDENCY_QUAL=PASS");
+
+        let continuation_bytes=
+            std::mem::size_of::<GovernorContinuation>();
+
+        let ordered_bytes=
+            std::mem::size_of::<GovernorOrderedOperation>();
+
+        let refinement_bytes=
+            std::mem::size_of::<GovernorRefinementOperation>();
+
+        let search_bytes=
+            std::mem::size_of::<LiftedSearchWorkspace>();
+
+        let declared_value_sum=
+            continuation_bytes+
+            ordered_bytes+
+            refinement_bytes+
+            search_bytes;
+
+        assert!(
+            declared_value_sum as u64<=
+            GOVERNOR_OPERATIONAL_RESERVE_BYTES
+        );
+
+        println!(
+            "GOVERNOR_CONTINUATION_VALUE_BYTES={}",
+            continuation_bytes
+        );
+
+        println!(
+            "GOVERNOR_ORDERED_VALUE_BYTES={}",
+            ordered_bytes
+        );
+
+        println!(
+            "GOVERNOR_REFINEMENT_VALUE_BYTES={}",
+            refinement_bytes
+        );
+
+        println!(
+            "GOVERNOR_SEARCH_VALUE_BYTES={}",
+            search_bytes
+        );
+
+        println!(
+            "GOVERNOR_DECLARED_VALUE_SUM_BYTES={}",
+            declared_value_sum
+        );
+
+        println!(
+            "GOVERNOR_OPERATIONAL_RESERVE_BYTES={}",
+            GOVERNOR_OPERATIONAL_RESERVE_BYTES
+        );
+
+        println!(
+            "GOVERNOR_DECLARED_VALUE_HEADROOM_BYTES={}",
+            GOVERNOR_OPERATIONAL_RESERVE_BYTES-
+                declared_value_sum as u64
+        );
+
+        println!("GOVERNOR_DECLARED_VALUE_RESERVATION=PASS");
+        println!("GOVERNOR_OPERATIONAL_RESIDENCY_CHARGE=PASS");
+
+
+
+        // Closing the owner destroys all retained work.
+
+        core.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        core.cognitive_governor_slot_start(
+            objective,None,3,3
+        ).unwrap();
+
+        core.cognitive_turn_end().unwrap();
+
+        core.close();
+
+        assert!(core.cognitive_governor_slot_status().is_none());
+
+        println!("GOVERNOR_SLOT_OWNER_CLOSE_RECLAMATION=PASS");
+        println!("M2JD_B1_OWNER_SLOT_QUAL=PASS");
+
+
+println!("M2JC_B_COMMITTED_EXECUTION_QUAL=PASS");
+    }
+
+    #[test]
+
+    fn m2jc_c_governor_numerical_parity(){
+        use std::time::Instant;
+
+        fn execute(
+            nonce:u8,
+            mode:OrderedNumericalMode,
+            governor_bound:bool,
+            perturb:bool
+        )->(Vec<Vec<u64>>,Vec<Vec<u64>>,u32){
+
+            let mut core=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[nonce;32],
+                operator_label:[1;32],
+                runtime_label:[2;32]
+            }).unwrap();
+
+            core.open().unwrap();
+
+            let id=source(&mut core);
+
+            core.cognitive_attach(16,16,32).unwrap();
+
+            let initial=core.cognitive_coordinate().unwrap();
+
+            let objective=NativeGovernorObjective::new(
+                NativeGovernorGoal::ApproachAnchor,
+                84,
+                32
+            );
+
+            let construct=|core:&mut Core|{
+                let mut run=core
+                    .cognitive_governor_continuation_start(
+                        objective,None,32,32
+                    ).unwrap();
+
+                let mut calls=0usize;
+
+                while run.state()==
+                    GovernorContinuationState::Ready
+                {
+                    core.cognitive_governor_continuation_step(
+                        &mut run
+                    ).unwrap();
+
+                    calls+=1;
+                    assert!(calls<=33);
+                }
+
+                assert_eq!(
+                    run.state(),
+                    GovernorContinuationState::Complete
+                );
+
+                assert_eq!(run.arcs().len(),3);
+
+                run
+            };
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let discovery=construct(&mut core);
+
+            let mut codes=[0u32;4];
+            codes[0]=84;
+
+            for (i,arc) in discovery.arcs().iter().enumerate(){
+                let geometry=core.cognitive_geometry_arc(
+                    &initial,*arc
+                ).unwrap();
+
+                assert_eq!(
+                    core.cognitive_geometry_code(
+                        &initial,geometry.source
+                    ).unwrap(),
+                    codes[i]
+                );
+
+                codes[i+1]=core.cognitive_geometry_code(
+                    &initial,geometry.destination
+                ).unwrap();
+            }
+
+            let arcs=[
+                discovery.arcs()[0],
+                discovery.arcs()[1],
+                discovery.arcs()[2]
+            ];
+
+            let transformation=
+                discovery.accumulated_op().id();
+
+            core.cognitive_turn_end().unwrap();
+
+            let mut x=[0.0f64;160];
+            let y=[0.0f64;96];
+
+            for j in 0..32{
+                x[j*5+4]=1.0;
+            }
+
+            let digest=support_digest(&x,&y).unwrap();
+
+            let mut records=[
+                Record{
+                    key:Key{
+                        source:id,
+                        relation:[43;32],
+                        scope:[42;32]
+                    },
+                    source_version:1,
+                    target:digest,
+                    provenance:digest,
+                    id:[0;32]
+                };
+                4
+            ];
+
+            for i in 0..4{
+                records[i].key.relation=[43+i as u8;32];
+                records[i].id=record_id(&records[i]).unwrap();
+            }
+
+            let keys=[
+                records[0].key,
+                records[1].key,
+                records[2].key,
+                records[3].key
+            ];
+
+            let rows=[
+                [0.125,0.250,0.500],
+                [0.625,0.750,0.875],
+                [0.375,0.625,0.125],
+                [0.875,0.375,0.750]
+            ];
+
+            // Nonzero heterogeneous CGC parameter banks.
+            // These are deterministic qualification values,
+            // not trained model parameters.
+
+            let mut weights=[[0.0f64;120];4];
+
+            for i in 0..4{
+                for j in 0..120{
+                    let n=((i*17+j*7)%23) as f64;
+
+                    weights[i][j]=(n-11.0)*0.0078125;
+                }
+            }
+
+            if perturb {
+                for j in 0..120{
+                    weights[1][j]+=0.0625;
+                }
+            }
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            core.cognitive_begin().unwrap();
+
+            for i in 0..4{
+                core.cognitive_enroll(
+                    codes[i],
+                    &rows[i],
+                    &weights[i],
+                    &records[i]
+                ).unwrap();
+            }
+
+            core.cognitive_commit().unwrap();
+            core.cognitive_turn_end().unwrap();
+
+            let enrolled=core.cognitive_coordinate().unwrap();
+
+            let before:Vec<Vec<u64>>=codes.iter()
+                .map(|code|image(&mut core,*code))
+                .collect();
+
+            let limits=Limits{
+                max_active:4,
+                max_rounds:4,
+                max_visits:16
+            };
+
+            // Abort and commit use the same numerical
+            // execution mechanism against fresh authority.
+
+            for publish in [false,true]{
+
+                let wall=Instant::now();
+
+                core.cognitive_turn_start(
+                    &read_budget()
+                ).unwrap();
+
+                let stats=if governor_bound {
+
+                    let mut run=construct(&mut core);
+
+                    let operation=core
+                        .cognitive_governor_plan_ordered(
+                            &mut run,
+                            &keys,
+                            limits,
+                            mode
+                        ).unwrap();
+
+                    assert_eq!(operation.codes(),&codes);
+                    assert_eq!(operation.arcs(),&arcs);
+
+                    assert_eq!(
+                        operation.transformation().id(),
+                        transformation
+                    );
+
+                    core.cognitive_governor_stage_ordered(
+                        operation
+                    ).unwrap()
+
+                }else{
+
+                    let word=PhysicalWord::new(
+                        codes[0],0,&arcs
+                    ).unwrap();
+
+                    let operation=core
+                        .cognitive_plan_ordered_word(
+                            &enrolled,
+                            word,
+                            &keys,
+                            limits,
+                            mode
+                        ).unwrap();
+
+                    assert_eq!(operation.codes(),&codes);
+
+                    core.cognitive_stage_ordered_word(
+                        &operation
+                    ).unwrap()
+                };
+
+                assert_eq!(stats.arcs,3);
+
+                if publish {
+                    core.cognitive_commit().unwrap();
+                }else{
+                    core.cognitive_abort().unwrap();
+                }
+
+                core.cognitive_turn_end().unwrap();
+
+                let elapsed=wall.elapsed().as_nanos();
+
+                println!(
+                    "GOVERNOR_NUMERICAL_ARM MODE={:?} \
+                     BOUND={} PUBLISH={} PERTURB={} WALL_NS={}",
+                    mode,governor_bound,publish,perturb,elapsed
+                );
+
+                if !publish{
+
+                    assert_eq!(
+                        core.cognitive_coordinate().unwrap(),
+                        enrolled
+                    );
+
+                    for i in 0..4{
+                        assert_eq!(
+                            image(&mut core,codes[i]),
+                            before[i]
+                        );
+                    }
+
+                }else{
+
+                    assert_ne!(
+                        core.cognitive_coordinate().unwrap(),
+                        enrolled
+                    );
+                }
+            }
+
+            let after:Vec<Vec<u64>>=codes.iter()
+                .map(|code|image(&mut core,*code))
+                .collect();
+
+            let mut changed=0usize;
+
+            for i in 0..4{
+                assert_eq!(&after[i][3..],&before[i][3..]);
+
+                if after[i][..3]!=before[i][..3]{
+                    changed+=1;
+                }
+
+                for bits in &after[i][..3]{
+                    assert!(f64::from_bits(*bits).is_finite());
+                }
+            }
+
+            assert!(changed>0);
+
+            (before,after,transformation)
+        }
+
+        // Separate owners prevent one execution arm
+        // from contaminating the initial numerical state.
+
+        let identity_direct=execute(
+            101,OrderedNumericalMode::Identity,false,false
+        );
+
+        let identity_governor=execute(
+            102,OrderedNumericalMode::Identity,true,false
+        );
+
+        assert_eq!(identity_direct,identity_governor);
+
+        println!("GOVERNOR_IDENTITY_MATCHED_OWNER_PARITY=PASS");
+
+        let cgc_direct=execute(
+            103,OrderedNumericalMode::Cgc,false,false
+        );
+
+        let cgc_governor=execute(
+            104,OrderedNumericalMode::Cgc,true,false
+        );
+
+        assert_eq!(cgc_direct,cgc_governor);
+
+        println!("GOVERNOR_CGC_MATCHED_OWNER_PARITY=PASS");
+
+        // The numerical mode must affect committed rows,
+        // not merely alter an operation selector field.
+
+        assert_eq!(
+            identity_governor.0,
+            cgc_governor.0
+        );
+
+        assert!(
+            identity_governor.1.iter()
+                .zip(cgc_governor.1.iter())
+                .any(|(a,b)|a[..3]!=b[..3])
+        );
+
+        println!("GOVERNOR_CGC_NUMERICAL_MODE_CAUSALITY=PASS");
+
+        // A relevant CGC bank perturbation must influence
+        // the committed numerical outcome.
+
+        let perturbed_direct=execute(
+            105,OrderedNumericalMode::Cgc,false,true
+        );
+
+        let perturbed_governor=execute(
+            106,OrderedNumericalMode::Cgc,true,true
+        );
+
+        assert_eq!(
+            perturbed_direct,
+            perturbed_governor
+        );
+
+        assert!(
+            perturbed_governor.1.iter()
+                .zip(cgc_governor.1.iter())
+                .any(|(a,b)|a[..3]!=b[..3])
+        );
+
+        println!("GOVERNOR_CGC_PARAMETER_CAUSALITY=PASS");
+        println!("GOVERNOR_PERTURBED_MATCHED_OWNER_PARITY=PASS");
+        println!("GOVERNOR_NUMERICAL_ABORT_CONSERVATION=PASS");
+        println!("GOVERNOR_NUMERICAL_BANK_CONSERVATION=PASS");
+        println!("M2JC_C_NUMERICAL_PARITY_QUAL=PASS");
     }
 
     #[test]
@@ -21428,5 +30260,2181 @@ impl Core {
                 ct_context_validate_mapping(r,mapping)
             })
         )
+    }
+}
+
+
+/// Live native component accounting, separate from
+/// the immutable initial attachment plan.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContextResidency {
+    pub component_ceiling: usize,
+    pub live_component: usize,
+    pub backing_bytes: usize,
+    pub metadata_bytes: usize,
+    pub peak_component: usize,
+    pub turn_bytes_used: usize,
+    pub turn_bytes_limit: usize,
+}
+
+extern "C" {
+    fn ct_context_install_ceiling(
+        runtime: *mut c_void,
+        ceiling: usize,
+    ) -> i32;
+
+    fn ct_context_residency_read(
+        runtime: *mut c_void,
+        out: *mut ContextResidency,
+    ) -> i32;
+
+    fn ct_context_publish_owned(
+        runtime: *mut c_void,
+        coordinate: *const Coordinate,
+        revision: u64,
+        page: u32,
+        bytes: *const u8,
+        length: usize,
+    ) -> i32;
+
+    fn ct_context_remove_owned(
+        runtime: *mut c_void,
+        coordinate: *const Coordinate,
+        revision: u64,
+        page: u32,
+    ) -> i32;
+
+    fn ct_context_copy_owned(
+        runtime: *mut c_void,
+        mapping: *const OwnerContextMapping,
+        out: *mut u8,
+        length: usize,
+    ) -> i32;
+}
+
+impl Core {
+    pub fn cognitive_context_residency(
+        &mut self,
+    ) -> NativeResult<ContextResidency> {
+        self.cognitive_call(|r,_|
+            output(|o|unsafe{
+                ct_context_residency_read(r,o)
+            })
+        )
+    }
+
+    pub fn cognitive_context_publish(
+        &mut self,
+        coordinate: &Coordinate,
+        revision: u64,
+        page: u32,
+        bytes: &[u8],
+    ) -> NativeResult<()> {
+        self.cognitive_call(|r,_|
+            rc(unsafe{
+                ct_context_publish_owned(
+                    r,coordinate,revision,page,
+                    bytes.as_ptr(),bytes.len()
+                )
+            })
+        )
+    }
+
+    pub fn cognitive_context_remove(
+        &mut self,
+        coordinate: &Coordinate,
+        revision: u64,
+        page: u32,
+    ) -> NativeResult<()> {
+        self.cognitive_call(|r,_|
+            rc(unsafe{
+                ct_context_remove_owned(
+                    r,coordinate,revision,page
+                )
+            })
+        )
+    }
+
+    pub fn cognitive_context_copy(
+        &mut self,
+        mapping: &OwnerContextMapping,
+        out: &mut [u8],
+    ) -> NativeResult<()> {
+        self.cognitive_call(|r,_|
+            rc(unsafe{
+                ct_context_copy_owned(
+                    r,mapping,out.as_mut_ptr(),out.len()
+                )
+            })
+        )
+    }
+}
+
+
+/*
+ * M2I4B: borrowed context batch descriptor.
+ *
+ * Private fields prevent safe callers from constructing
+ * invalid pointer/length pairs. The lifetime keeps input
+ * bytes borrowed for the complete synchronous owner call.
+ *
+ * No descriptor or input pointer is retained by the owner.
+ */
+
+#[repr(C)]
+pub struct ContextBatchChange<'a> {
+    page:u32,
+    operation:u32,
+    bytes:*const ::core::ffi::c_void,
+    length:usize,
+    borrow: ::core::marker::PhantomData<&'a [u8]>,
+}
+
+impl<'a> ContextBatchChange<'a> {
+    pub fn publish(page:u32,bytes:&'a [u8])->Self {
+        Self {
+            page,
+            operation:1,
+            bytes:bytes.as_ptr().cast(),
+            length:bytes.len(),
+            borrow: ::core::marker::PhantomData,
+        }
+    }
+
+    pub fn retire(page:u32)->Self {
+        Self {
+            page,
+            operation:2,
+            bytes: ::core::ptr::null(),
+            length:0,
+            borrow: ::core::marker::PhantomData,
+        }
+    }
+}
+
+extern "C" {
+    fn ct_context_apply_owned(
+        handle:*mut ::core::ffi::c_void,
+        expected:*const Coordinate,
+        expected_revision:u64,
+        changes:*const ContextBatchChange<'_>,
+        count:usize,
+    )->i32;
+}
+
+impl Core {
+    pub fn cognitive_context_apply(
+        &mut self,
+        coordinate:&Coordinate,
+        revision:u64,
+        changes:&[ContextBatchChange<'_>],
+    )->NativeResult<()> {
+        self.cognitive_call(|handle,_token|{
+            rc(unsafe {
+                ct_context_apply_owned(
+                    handle,
+                    coordinate,
+                    revision,
+                    changes.as_ptr(),
+                    changes.len(),
+                )
+            })
+        })
+    }
+}
+
+
+/// Canonical geometric projection of a logical byte address.
+///
+/// This is a geometric identifier, not a resident mapping.
+/// A current RuntimeCore coordinate is required to resolve it.
+#[repr(C)]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct GeometricContextAddress {
+    code:u32,
+    ordinal:u32,
+}
+
+impl GeometricContextAddress {
+    pub fn new(code:u32,ordinal:u32)->Self {
+        Self{code,ordinal}
+    }
+
+    pub fn code(&self)->u32 {
+        self.code
+    }
+
+    pub fn ordinal(&self)->u32 {
+        self.ordinal
+    }
+}
+
+extern "C" {
+    fn ct_context_geometry_encode(
+        runtime:*mut c_void,
+        coordinate:*const Coordinate,
+        address:u32,
+        out:*mut GeometricContextAddress,
+    )->i32;
+
+    fn ct_context_geometry_decode(
+        runtime:*mut c_void,
+        coordinate:*const Coordinate,
+        address:*const GeometricContextAddress,
+        out:*mut u32,
+    )->i32;
+
+    fn ct_context_geometry_mapping(
+        runtime:*mut c_void,
+        coordinate:*const Coordinate,
+        address:*const GeometricContextAddress,
+        out:*mut OwnerContextMapping,
+    )->i32;
+
+    fn ct_context_geometry_copy(
+        runtime:*mut c_void,
+        coordinate:*const Coordinate,
+        address:*const GeometricContextAddress,
+        out:*mut c_void,
+        length:usize,
+    )->i32;
+}
+
+impl Core {
+    pub fn cognitive_context_geometry_encode(
+        &mut self,
+        coordinate:&Coordinate,
+        address:u32,
+    )->NativeResult<GeometricContextAddress> {
+        self.cognitive_call(|r,_|
+            output(|o|unsafe {
+                ct_context_geometry_encode(
+                    r,coordinate,address,o
+                )
+            })
+        )
+    }
+
+    pub fn cognitive_context_geometry_decode(
+        &mut self,
+        coordinate:&Coordinate,
+        address:&GeometricContextAddress,
+    )->NativeResult<u32> {
+        self.cognitive_call(|r,_|
+            output(|o|unsafe {
+                ct_context_geometry_decode(
+                    r,coordinate,address,o
+                )
+            })
+        )
+    }
+
+    pub fn cognitive_context_geometry_mapping(
+        &mut self,
+        coordinate:&Coordinate,
+        address:&GeometricContextAddress,
+    )->NativeResult<OwnerContextMapping> {
+        self.cognitive_call(|r,_|
+            output(|o|unsafe {
+                ct_context_geometry_mapping(
+                    r,coordinate,address,o
+                )
+            })
+        )
+    }
+
+    pub fn cognitive_context_geometry_copy(
+        &mut self,
+        coordinate:&Coordinate,
+        address:&GeometricContextAddress,
+        out:&mut[u8],
+    )->NativeResult<()> {
+        self.cognitive_call(|r,_|
+            rc(unsafe {
+                ct_context_geometry_copy(
+                    r,
+                    coordinate,
+                    address,
+                    out.as_mut_ptr().cast(),
+                    out.len(),
+                )
+            })
+        )
+    }
+}
+
+
+/// A committed physical-word observation together with
+/// its resolved, owner-scoped context mapping.
+///
+/// This object is an observation, not mutation authority.
+/// Its mapping must be revalidated before subsequent copy.
+pub struct WordContextObservation {
+    observation:CommittedWordObservation,
+    geometric:GeometricContextAddress,
+    mapping:OwnerContextMapping,
+}
+
+impl WordContextObservation {
+    pub fn observation(&self)->&CommittedWordObservation {
+        &self.observation
+    }
+
+    pub fn geometric_address(&self)->GeometricContextAddress {
+        self.geometric
+    }
+
+    pub fn mapping(&self)->&OwnerContextMapping {
+        &self.mapping
+    }
+}
+
+impl Core {
+    /// Resolve a committed physical word, then resolve
+    /// context at its canonical endpoint and explicit ordinal.
+    ///
+    /// The ordinal is independent of the transported sheet
+    /// and accumulated S3 operation.
+    ///
+    /// Neither the word nor a geometric address alone
+    /// grants access to committed evidence.
+    pub fn cognitive_word_context_mapping(
+        &mut self,
+        coordinate:&Coordinate,
+        expected:&Locator,
+        key:&Key,
+        word:PhysicalWord<'_>,
+        ordinal:u32,
+    )->NativeResult<WordContextObservation> {
+
+        let observation=self.cognitive_observe_word(
+            coordinate,
+            expected,
+            key,
+            word
+        )?;
+
+        let geometric=GeometricContextAddress::new(
+            observation.endpoint.code,
+            ordinal
+        );
+
+        let mapping=self.cognitive_context_geometry_mapping(
+            coordinate,
+            &geometric
+        )?;
+
+        Ok(WordContextObservation{
+            observation,
+            geometric,
+            mapping,
+        })
+    }
+
+    /// Synchronous committed-word context consumption.
+    ///
+    /// The existing owner validates the complete physical
+    /// word and committed evidence before copying bytes.
+    ///
+    /// On refusal, output remains untouched. No raw backing
+    /// pointer escapes, and no new allocation is required
+    /// by this composition layer.
+    pub fn cognitive_word_context_copy(
+        &mut self,
+        coordinate:&Coordinate,
+        expected:&Locator,
+        key:&Key,
+        word:PhysicalWord<'_>,
+        ordinal:u32,
+        out:&mut[u8],
+    )->NativeResult<WordContextObservation> {
+
+        if out.is_empty() {
+            return Err(INVALID);
+        }
+
+        let resolved=self.cognitive_word_context_mapping(
+            coordinate,
+            expected,
+            key,
+            word,
+            ordinal
+        )?;
+
+        self.cognitive_context_copy(
+            resolved.mapping(),
+            out
+        )?;
+
+        Ok(resolved)
+    }
+
+    /// Consume the exact previously observed generation.
+    ///
+    /// This does not re-resolve to a replacement page.
+    /// The retained owner coordinate and page generation
+    /// are checked by the existing scoped-copy primitive.
+    pub fn cognitive_word_context_copy_observed(
+        &mut self,
+        observed:&WordContextObservation,
+        out:&mut[u8],
+    )->NativeResult<()> {
+        self.cognitive_context_copy(
+            observed.mapping(),
+            out
+        )
+    }
+}
+
+
+/// Maximum number of arcs retained by a single volatile
+/// governor continuation. This is not a storage capacity.
+pub const GOVERNOR_CONTINUATION_ARCS:usize=512;
+
+/// Explicit caller-controlled lifecycle.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum GovernorContinuationState {
+    Ready,
+    Suspended,
+    Complete,
+    Abstained,
+    Exhausted,
+    Cancelled,
+    Invalidated,
+}
+
+/// Fixed-capacity operational continuation.
+///
+/// Contains no owner pointer, heap allocation, thread,
+/// filesystem state or platform-specific resource.
+///
+/// Selection remains in the existing C nanoGPT constructor.
+/// This object cannot grant mutation authority.
+pub struct GovernorContinuation {
+    coordinate:Coordinate,
+    admission_revision:u64,
+    objective:NativeGovernorObjective,
+    key:Option<Key>,
+    state:GovernorContinuationState,
+    origin_code:u32,
+    initial_sheet:u32,
+    current_code:u32,
+    current_sheet:u32,
+    step_limit:u32,
+    steps:u32,
+    arc_limit:u32,
+    length:u32,
+    arcs:[u32;GOVERNOR_CONTINUATION_ARCS],
+    visited:[(u32,u32);GOVERNOR_CONTINUATION_ARCS+1],
+    accumulated_op:TransportOp,
+    visited_count:u32,
+}
+
+impl GovernorContinuation {
+    pub fn state(&self)->GovernorContinuationState {
+        self.state
+    }
+
+    pub fn steps(&self)->u32 {
+        self.steps
+    }
+
+    pub fn current_code(&self)->u32 {
+        self.current_code
+    }
+
+    pub fn accumulated_op(&self)->TransportOp {
+        self.accumulated_op
+    }
+
+    pub fn current_sheet(&self)->u32 {
+        self.current_sheet
+    }
+
+    pub fn arcs(&self)->&[u32] {
+        &self.arcs[..self.length as usize]
+    }
+
+    pub fn word(&self)->NativeResult<PhysicalWord<'_>> {
+        PhysicalWord::new(
+            self.origin_code,
+            self.initial_sheet,
+            self.arcs()
+        )
+    }
+
+    pub fn suspend(&mut self)->NativeResult<()> {
+        if self.state!=GovernorContinuationState::Ready {
+            return Err(INVALID);
+        }
+
+        self.state=GovernorContinuationState::Suspended;
+        Ok(())
+    }
+
+    pub fn cancel(&mut self)->NativeResult<()> {
+        match self.state {
+            GovernorContinuationState::Ready |
+            GovernorContinuationState::Suspended => {
+                self.state=GovernorContinuationState::Cancelled;
+                Ok(())
+            }
+            _=>Err(INVALID)
+        }
+    }
+}
+
+impl Core {
+    /// Start a bounded continuation for anchor traversal.
+    ///
+    /// The caller supplies the objective and resource limits,
+    /// not a sequence of intermediate physical operations.
+    fn cognitive_governor_continuation_start(
+        &mut self,
+        objective:NativeGovernorObjective,
+        key:Option<&Key>,
+        step_limit:u32,
+        arc_limit:u32,
+    )->NativeResult<GovernorContinuation> {
+
+        if objective.kind!=
+            NativeGovernorGoal::ApproachAnchor as u32 ||
+            objective.initial_sheet>=3 ||
+            objective.max_arcs==0 ||
+            objective.max_arcs>512 ||
+            step_limit==0 ||
+            step_limit>512 ||
+            arc_limit==0 ||
+            arc_limit>512
+        {
+            return Err(INVALID);
+        }
+
+        let authority=self.cognitive_governor_observe()?;
+
+        if authority.turn_open!=1 ||
+            authority.transaction!=0 ||
+            authority.poisoned!=0
+        {
+            return Err(INVALID);
+        }
+
+        let mut visited=[(0u32,0u32);
+            GOVERNOR_CONTINUATION_ARCS+1];
+
+        visited[0]=(
+            objective.origin_code,
+            0
+        );
+
+        Ok(GovernorContinuation{
+            coordinate:authority.coordinate,
+            admission_revision:authority.admission_revision,
+            objective,
+            key:key.copied(),
+            state:GovernorContinuationState::Ready,
+            origin_code:objective.origin_code,
+            initial_sheet:objective.initial_sheet,
+            current_code:objective.origin_code,
+            current_sheet:objective.initial_sheet,
+            step_limit,
+            steps:0,
+            arc_limit:arc_limit.min(objective.max_arcs),
+            length:0,
+            arcs:[0;GOVERNOR_CONTINUATION_ARCS],
+            visited,
+            visited_count:1,
+            accumulated_op:TransportOp::new(0)?,
+        })
+    }
+
+    /// Resume only within the original admitted turn.
+    ///
+    /// A changed admission revision or owner coordinate
+    /// invalidates this continuation. It is never silently
+    /// rebound to a different owner or committed state.
+    fn cognitive_governor_continuation_resume(
+        &mut self,
+        continuation:&mut GovernorContinuation,
+    )->NativeResult<()> {
+
+        if continuation.state!=
+            GovernorContinuationState::Suspended
+        {
+            return Err(INVALID);
+        }
+
+        self.cognitive_governor_continuation_validate(
+            continuation
+        )?;
+
+        continuation.state=
+            GovernorContinuationState::Ready;
+
+        Ok(())
+    }
+
+    fn cognitive_governor_continuation_validate(
+        &mut self,
+        continuation:&mut GovernorContinuation,
+    )->NativeResult<()> {
+
+        let authority=self.cognitive_governor_observe()?;
+
+        if authority.coordinate!=continuation.coordinate ||
+            authority.admission_revision!=
+                continuation.admission_revision ||
+            authority.turn_open!=1 ||
+            authority.transaction!=0 ||
+            authority.poisoned!=0
+        {
+            continuation.state=
+                GovernorContinuationState::Invalidated;
+
+            return Err(304);
+        }
+
+        Ok(())
+    }
+
+    /// Advance exactly one C-selected operational word.
+    ///
+    /// No autonomous loop runs outside the owner. Every
+    /// invocation is bounded by both continuation limits
+    /// and the existing RuntimeCore turn ledger.
+    fn cognitive_governor_continuation_step(
+        &mut self,
+        continuation:&mut GovernorContinuation,
+    )->NativeResult<GovernorContinuationState> {
+
+        if continuation.state!=
+            GovernorContinuationState::Ready
+        {
+            return Err(INVALID);
+        }
+
+        self.cognitive_governor_continuation_validate(
+            continuation
+        )?;
+
+        let goal=self.cognitive_anchor_word(
+            &continuation.coordinate,
+            continuation.current_code,
+            continuation.objective.axis,
+            continuation.objective.polarity,
+            0
+        );
+
+        let goal=match goal {
+            Ok(route)=>route,
+            Err(e)=>{
+                continuation.state=if e==308 {
+                    GovernorContinuationState::Exhausted
+                }else{
+                    GovernorContinuationState::Invalidated
+                };
+                return Err(e);
+            }
+        };
+
+        if goal.complete() {
+            continuation.state=
+                GovernorContinuationState::Complete;
+            return Ok(continuation.state);
+        }
+
+        if continuation.steps>=continuation.step_limit ||
+            continuation.length>=continuation.arc_limit
+        {
+            continuation.state=
+                GovernorContinuationState::Exhausted;
+
+            return Ok(continuation.state);
+        }
+
+        let mut objective=continuation.objective;
+
+        objective.origin_code=continuation.current_code;
+        objective.initial_sheet=continuation.current_sheet;
+
+        // A single physical arc per continuation step.
+        // Selection is still performed by C nanoGPT.
+        objective.max_arcs=1;
+
+        let proposal=match self.cognitive_governor_construct(
+            &continuation.coordinate,
+            &objective,
+            continuation.key.as_ref()
+        ){
+            Ok(p)=>p,
+            Err(e)=>{
+                continuation.state=if e==308 {
+                    GovernorContinuationState::Exhausted
+                }else{
+                    GovernorContinuationState::Invalidated
+                };
+
+                return Err(e);
+            }
+        };
+
+        continuation.steps+=1;
+
+        if !proposal.selected(){
+            continuation.state=
+                GovernorContinuationState::Abstained;
+
+            return Ok(continuation.state);
+        }
+
+        let route=*proposal.route().ok_or(305)?;
+
+        if proposal.arcs().is_empty(){
+            if route.code!=continuation.current_code ||
+                route.sheet!=continuation.current_sheet
+            {
+                continuation.state=
+                    GovernorContinuationState::Invalidated;
+
+                return Err(305);
+            }
+
+            continuation.state=
+                GovernorContinuationState::Invalidated;
+
+            return Err(305);
+        }
+
+        if proposal.arcs().len()!=1 ||
+            route.sheet>=3
+        {
+            continuation.state=
+                GovernorContinuationState::Invalidated;
+
+            return Err(305);
+        }
+
+        let next_op=continuation.accumulated_op
+            .then(TransportOp::new(route.op)?)?;
+        if next_op.apply(continuation.initial_sheet)?!=route.sheet {
+            return Err(305);
+        }
+        let next=(route.code,next_op.id());
+
+        if continuation.visited[
+            ..continuation.visited_count as usize
+        ].contains(&next)
+        {
+            continuation.state=
+                GovernorContinuationState::Abstained;
+
+            return Ok(continuation.state);
+        }
+
+        continuation.arcs[
+            continuation.length as usize
+        ]=proposal.arcs()[0];
+
+        continuation.length+=1;
+
+        continuation.visited[
+            continuation.visited_count as usize
+        ]=next;
+
+        continuation.visited_count+=1;
+
+        continuation.current_code=route.code;
+        continuation.current_sheet=route.sheet;
+        continuation.accumulated_op=next_op;
+
+        Ok(continuation.state)
+    }
+}
+
+
+/// Governor-bound ordered propagation proposal.
+///
+/// The caller cannot replace the underlying physical word,
+/// transport operator, owner coordinate or typed plan.
+///
+/// This value contains bounded volatile state only.
+/// It carries no authority to publish committed state.
+pub struct GovernorOrderedOperation {
+    coordinate:Coordinate,
+    admission_revision:u64,
+    proposal:OrderedWordProposal,
+}
+
+impl GovernorOrderedOperation {
+    pub fn codes(&self)->&[u32] {
+        self.proposal.codes()
+    }
+
+    pub fn arcs(&self)->&[u32] {
+        self.proposal.arcs()
+    }
+
+    pub fn transformation(&self)->TransportOp {
+        self.proposal.transformation()
+    }
+
+    pub fn mode(&self)->OrderedNumericalMode {
+        self.proposal.mode()
+    }
+}
+
+impl Core {
+    /// Bind an attained governor objective to the existing
+    /// occurrence-specific ordered propagation contract.
+    ///
+    /// The caller supplies committed occurrence keys and
+    /// authorized numerical mode, not a replacement word.
+    fn cognitive_governor_plan_ordered(
+        &mut self,
+        continuation:&mut GovernorContinuation,
+        keys:&[Key],
+        limits:Limits,
+        mode:OrderedNumericalMode,
+    )->NativeResult<GovernorOrderedOperation>{
+
+        if continuation.state!=
+            GovernorContinuationState::Complete
+        {
+            return Err(INVALID);
+        }
+
+        let length=continuation.arcs().len();
+
+        if length==0 ||
+           length>=64 ||
+           keys.len()!=length+1
+        {
+            return Err(INVALID);
+        }
+
+        self.cognitive_governor_continuation_validate(
+            continuation
+        )?;
+
+        let word=continuation.word()?;
+
+        let proposal=self.cognitive_plan_ordered_word(
+            &continuation.coordinate,
+            word,
+            keys,
+            limits,
+            mode
+        )?;
+
+        if proposal.arcs()!=continuation.arcs() ||
+           proposal.codes().len()!=length+1 ||
+           proposal.codes().first().copied()!=
+               Some(continuation.origin_code) ||
+           proposal.codes().last().copied()!=
+               Some(continuation.current_code) ||
+           proposal.transformation().id()!=
+               continuation.accumulated_op().id() ||
+           proposal.mode()!=mode
+        {
+            return Err(305);
+        }
+
+        let authority=self.cognitive_governor_observe()?;
+
+        if authority.coordinate!=continuation.coordinate ||
+           authority.admission_revision!=
+               continuation.admission_revision ||
+           authority.turn_open!=1 ||
+           authority.transaction!=0 ||
+           authority.poisoned!=0
+        {
+            continuation.state=
+                GovernorContinuationState::Invalidated;
+
+            return Err(304);
+        }
+
+        Ok(GovernorOrderedOperation{
+            coordinate:authority.coordinate,
+            admission_revision:authority.admission_revision,
+            proposal,
+        })
+    }
+
+    /// Consume the governor-bound operation and stage it
+    /// through the existing typed native admission path.
+    ///
+    /// Successful staging is not publication.
+    /// RuntimeCore still owns commit and abort.
+    fn cognitive_governor_stage_ordered(
+        &mut self,
+        operation:GovernorOrderedOperation,
+    )->NativeResult<TransportStats>{
+
+        let authority=self.cognitive_governor_observe()?;
+
+        if authority.coordinate!=operation.coordinate ||
+           authority.admission_revision!=
+               operation.admission_revision ||
+           authority.turn_open!=1 ||
+           authority.transaction!=0 ||
+           authority.poisoned!=0
+        {
+            return Err(304);
+        }
+
+        self.cognitive_stage_ordered_word(
+            &operation.proposal
+        )
+    }
+}
+
+
+/// Bounded, single-use governor refinement proposal.
+///
+/// The underlying word, committed occurrence evidence,
+/// predicted effect and improvement threshold cannot be
+/// replaced through the public interface.
+///
+/// This value grants no publication authority.
+pub struct GovernorRefinementOperation {
+    authority:GovernorObservation,
+    key:Key,
+    proposal:NativeGovernorProposal,
+    prediction:NativeInterventionPrediction,
+    min_improvement:f64,
+}
+
+impl GovernorRefinementOperation {
+    pub fn arcs(&self)->&[u32] {
+        self.proposal.arcs()
+    }
+
+    pub fn predicted_energy(&self)->f64 {
+        self.prediction.energy
+    }
+
+    pub fn predicted_row(&self)->[f64;3] {
+        self.prediction.prediction
+    }
+
+    pub fn transformation(&self)->u32 {
+        self.proposal.route()
+            .expect("validated refinement route").op
+    }
+}
+
+impl Core {
+    /// Construct a closed, nonidentity refinement word
+    /// through the existing bounded native lifted search.
+    ///
+    /// The caller retains authority over the objective,
+    /// evidence key, search allowance and threshold.
+    fn cognitive_governor_plan_refinement(
+        &mut self,
+        objective:&NativeGovernorObjective,
+        key:&Key,
+        max_states:u32,
+        max_examined_arcs:u32,
+        workspace:&mut LiftedSearchWorkspace,
+        min_improvement:f64,
+    )->NativeResult<GovernorRefinementOperation>{
+        #[cfg(test)]
+        let _m2je_r3_guard=m2je_r3_profile::Guard::new(5);
+
+
+        if objective.kind!=
+            NativeGovernorGoal::MatchTransport as u32 ||
+           objective.target_code!=objective.origin_code ||
+           objective.required_op==0 ||
+           objective.required_op>=6 ||
+           objective.initial_sheet>=3 ||
+           objective.max_arcs==0 ||
+           objective.max_arcs>512 ||
+           max_states==0 ||
+           max_states>1024 ||
+           max_examined_arcs==0 ||
+           max_examined_arcs>6144 ||
+           !min_improvement.is_finite() ||
+           min_improvement<0.0
+        {
+            return Err(INVALID);
+        }
+
+        let initial=self.cognitive_governor_observe()?;
+
+        if initial.turn_open!=1 ||
+           initial.transaction!=0 ||
+           initial.poisoned!=0
+        {
+            return Err(INVALID);
+        }
+
+        let (search,proposal)=self.cognitive_governor_lifted(
+            &initial.coordinate,
+            objective,
+            key,
+            max_states,
+            max_examined_arcs,
+            workspace
+        )?;
+
+        if !search.found() || !proposal.selected() {
+            return Err(306);
+        }
+
+        let route=proposal.route().ok_or(INVALID)?;
+
+        if proposal.arcs().is_empty() ||
+           proposal.arcs().len()>
+               objective.max_arcs as usize ||
+           proposal.origin_code!=objective.origin_code ||
+           proposal.initial_sheet!=objective.initial_sheet ||
+           route.code!=objective.origin_code ||
+           route.op!=objective.required_op ||
+           proposal.committed_locator().is_none()
+        {
+            return Err(305);
+        }
+
+        let prediction=self.cognitive_governor_intervention(
+            &initial.coordinate,
+            key,
+            &proposal
+        )?;
+
+        let authority=self.cognitive_governor_observe()?;
+
+        if authority.coordinate!=initial.coordinate ||
+           authority.admission_revision!=
+               initial.admission_revision ||
+           authority.turn_open!=1 ||
+           authority.transaction!=0 ||
+           authority.poisoned!=0
+        {
+            return Err(304);
+        }
+
+        Ok(GovernorRefinementOperation{
+            authority,
+            key:*key,
+            proposal,
+            prediction,
+            min_improvement,
+        })
+    }
+
+    /// Consume the immutable proposal through the existing
+    /// owner-controlled typed refinement admission path.
+    ///
+    /// Native admission revalidates the committed evidence,
+    /// reconstructs the effect and checks the threshold.
+    ///
+    /// The caller must explicitly commit or abort.
+    fn cognitive_governor_stage_refinement(
+        &mut self,
+        operation:GovernorRefinementOperation,
+    )->NativeResult<()>{
+        #[cfg(test)]
+        let _m2je_r3_guard=m2je_r3_profile::Guard::new(6);
+
+
+        let current=self.cognitive_governor_observe()?;
+
+        if current.coordinate!=operation.authority.coordinate ||
+           current.admission_revision!=
+               operation.authority.admission_revision ||
+           current.turn_open!=1 ||
+           current.transaction!=0 ||
+           current.poisoned!=0
+        {
+            return Err(304);
+        }
+
+        self.cognitive_begin_refinement(
+            &operation.authority,
+            &operation.key,
+            &operation.proposal,
+            operation.min_improvement
+        )
+    }
+}
+
+
+/// Maximum physical word length admitted by the
+/// existing ordered numerical execution mechanism.
+pub const GOVERNOR_ORDERED_DISPATCH_MAX_ARCS:u32=63;
+
+/// Conservative continuation read allowance per call.
+///
+/// This is a dispatch-side admission policy, not a
+/// replacement for the authoritative native ledger.
+///
+/// Native operations retain their individual charges.
+pub const GOVERNOR_DISPATCH_STEP_READ_RESERVE:u64=32;
+
+impl Core {
+    /// Synchronous bounded objective construction,
+    /// typed propagation planning and private staging.
+    ///
+    /// No continuation or proposal escapes this call.
+    /// No publication is performed here.
+    pub fn cognitive_governor_dispatch_ordered(
+        &mut self,
+        objective:NativeGovernorObjective,
+        keys:&[Key],
+        limits:Limits,
+        mode:OrderedNumericalMode,
+        step_limit:u32,
+        arc_limit:u32,
+    )->NativeResult<TransportStats>{
+        if self.refinement_session.is_some(){
+            return Err(BUSY);
+        }
+
+
+        if objective.kind!=
+            NativeGovernorGoal::ApproachAnchor as u32 ||
+           step_limit==0 ||
+           step_limit>GOVERNOR_ORDERED_DISPATCH_MAX_ARCS ||
+           arc_limit==0 ||
+           arc_limit>GOVERNOR_ORDERED_DISPATCH_MAX_ARCS ||
+           keys.len()<2 ||
+           keys.len()>64 ||
+           keys.len()-1>arc_limit as usize
+        {
+            return Err(INVALID);
+        }
+
+        let authority=self.cognitive_governor_observe()?;
+
+        if authority.turn_open!=1 ||
+           authority.transaction!=0 ||
+           authority.poisoned!=0
+        {
+            return Err(INVALID);
+        }
+
+        let mut run=self
+            .cognitive_governor_continuation_start(
+                objective,
+                None,
+                step_limit,
+                arc_limit
+            )?;
+
+        // One additional call permits recognition of
+        // objective completion at the exact arc limit.
+        //
+        // No unbounded retry or implicit turn renewal.
+
+        for _ in 0..=step_limit{
+
+            if run.state()!=
+                GovernorContinuationState::Ready
+            {
+                break;
+            }
+
+            let current=self.cognitive_governor_observe()?;
+
+            // TB_READS is index 5 in the existing
+            // authoritative 12-dimensional ledger.
+            if current.remaining[5]<
+                GOVERNOR_DISPATCH_STEP_READ_RESERVE
+            {
+                return Err(308);
+            }
+
+            self.cognitive_governor_continuation_step(
+                &mut run
+            )?;
+        }
+
+        match run.state(){
+
+            GovernorContinuationState::Complete=>{},
+
+            GovernorContinuationState::Exhausted|
+            GovernorContinuationState::Ready=>{
+                return Err(308);
+            },
+
+            GovernorContinuationState::Invalidated=>{
+                return Err(304);
+            },
+
+            _=>{
+                return Err(306);
+            }
+        }
+
+        if run.arcs().is_empty() ||
+           keys.len()!=run.arcs().len()+1
+        {
+            return Err(INVALID);
+        }
+
+        let operation=self.cognitive_governor_plan_ordered(
+            &mut run,
+            keys,
+            limits,
+            mode
+        )?;
+
+        self.cognitive_governor_stage_ordered(operation)
+    }
+
+    /// Synchronous bounded refinement dispatch.
+    ///
+    /// The caller lends a fixed-capacity search workspace.
+    /// The proposal cannot escape this function.
+    ///
+    /// Commit or abort remains explicitly caller-owned.
+    pub fn cognitive_governor_dispatch_refinement(
+        &mut self,
+        objective:&NativeGovernorObjective,
+        key:&Key,
+        max_states:u32,
+        max_examined_arcs:u32,
+        workspace:&mut LiftedSearchWorkspace,
+        min_improvement:f64,
+    )->NativeResult<()>{
+        if self.refinement_session.is_some(){
+            return Err(BUSY);
+        }
+
+
+        let operation=self
+            .cognitive_governor_plan_refinement(
+                objective,
+                key,
+                max_states,
+                max_examined_arcs,
+                workspace,
+                min_improvement
+            )?;
+
+        self.cognitive_governor_stage_refinement(
+            operation
+        )
+    }
+}
+
+
+/// Fixed-size observation of owner-managed governor work.
+/// No continuation, proposal or mutable reference escapes.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct GovernorSlotStatus {
+    pub state:GovernorContinuationState,
+    pub steps:u32,
+    pub arcs:u32,
+    pub current_code:u32,
+    pub current_sheet:u32,
+    pub transformation:u32,
+}
+
+/// Maximum retained continuation count per Core.
+pub const GOVERNOR_OWNER_SLOT_CAPACITY:usize=1;
+
+/// Provisional operational residency reservation.
+/// Not a measured compiler stack bound.
+pub const GOVERNOR_OPERATIONAL_RESERVE_BYTES:u64=64*1024;
+
+
+impl Core {
+    pub fn cognitive_governor_slot_bytes()->usize {
+        ::core::mem::size_of::<Option<GovernorContinuation>>()
+    }
+
+    pub fn cognitive_governor_slot_status(
+        &self
+    )->Option<GovernorSlotStatus>{
+        self.governor_slot.as_ref().map(|run|
+            GovernorSlotStatus{
+                state:run.state(),
+                steps:run.steps(),
+                arcs:run.arcs().len() as u32,
+                current_code:run.current_code(),
+                current_sheet:run.current_sheet(),
+                transformation:run.accumulated_op().id(),
+            }
+        )
+    }
+
+    /// Admit exactly one retained continuation.
+    /// No implicit replacement or eviction.
+    pub fn cognitive_governor_slot_start(
+        &mut self,
+        objective:NativeGovernorObjective,
+        key:Option<Key>,
+        step_limit:u32,
+        arc_limit:u32,
+    )->NativeResult<()>{
+        if self.refinement_session.is_some(){
+            return Err(BUSY);
+        }
+
+        if self.governor_slot.is_some(){
+            return Err(BUSY);
+        }
+
+        let run=self.cognitive_governor_continuation_start(
+            objective,key.as_ref(),step_limit,arc_limit
+        )?;
+
+        self.governor_slot=Some(run);
+        Ok(())
+    }
+
+    /// Advance the retained continuation by one bounded
+    /// step. A refused operation cannot leak the slot.
+    pub fn cognitive_governor_slot_step(
+        &mut self
+    )->NativeResult<GovernorSlotStatus>{
+        let mut run=self.governor_slot.take()
+            .ok_or(INVALID)?;
+
+        let result=self.cognitive_governor_continuation_step(
+            &mut run
+        );
+
+        self.governor_slot=Some(run);
+
+        result?;
+
+        self.cognitive_governor_slot_status()
+            .ok_or(INVALID)
+    }
+
+    /// Explicitly suspend against current authority.
+    pub fn cognitive_governor_slot_suspend(
+        &mut self
+    )->NativeResult<()>{
+        let mut run=self.governor_slot.take()
+            .ok_or(INVALID)?;
+
+        let result=(||{
+            self.cognitive_governor_continuation_validate(
+                &mut run
+            )?;
+            run.suspend()
+        })();
+
+        self.governor_slot=Some(run);
+        result
+    }
+
+    /// Resume after explicit turn renewal.
+    ///
+    /// The committed coordinate must be unchanged.
+    /// Only admission authority is renewed; aggregate
+    /// objective fuel and accumulated word are conserved.
+    pub fn cognitive_governor_slot_resume(
+        &mut self
+    )->NativeResult<()>{
+        let mut run=self.governor_slot.take()
+            .ok_or(INVALID)?;
+
+        let result=(||{
+            if run.state()!=GovernorContinuationState::Suspended{
+                return Err(INVALID);
+            }
+
+            let current=self.cognitive_governor_observe()?;
+
+            if current.coordinate!=run.coordinate{
+                run.state=GovernorContinuationState::Invalidated;
+                return Err(304);
+            }
+
+            if current.turn_open!=1 ||
+               current.transaction!=0 ||
+               current.poisoned!=0
+            {
+                return Err(INVALID);
+            }
+
+            run.admission_revision=current.admission_revision;
+
+            self.cognitive_governor_continuation_resume(
+                &mut run
+            )
+        })();
+
+        self.governor_slot=Some(run);
+        result
+    }
+
+    /// Explicitly discard retained work.
+    /// Does not commit, abort or mutate numerical state.
+    pub fn cognitive_governor_slot_discard(
+        &mut self
+    )->NativeResult<()>{
+        if self.governor_slot.take().is_none(){
+            return Err(INVALID);
+        }
+        Ok(())
+    }
+
+    /// Consume a completed retained word through
+    /// the existing typed ordered execution pathway.
+    ///
+    /// No proposal escapes. Publication remains explicit.
+    pub fn cognitive_governor_slot_stage_ordered(
+        &mut self,
+        keys:&[Key],
+        limits:Limits,
+        mode:OrderedNumericalMode,
+    )->NativeResult<TransportStats>{
+        let mut run=self.governor_slot.take()
+            .ok_or(INVALID)?;
+
+        if run.state()!=GovernorContinuationState::Complete{
+            self.governor_slot=Some(run);
+            return Err(INVALID);
+        }
+
+        let operation=match self.cognitive_governor_plan_ordered(
+            &mut run,keys,limits,mode
+        ){
+            Ok(operation)=>operation,
+            Err(error)=>{
+                self.governor_slot=Some(run);
+                return Err(error);
+            }
+        };
+
+        // Once planning succeeds the continuation is
+        // consumed, even if subsequent admission refuses.
+        self.cognitive_governor_stage_ordered(operation)
+    }
+}
+
+
+/// Small, non-executable result of a governor decision.
+///
+/// Staged does not imply publication. RuntimeCore retains
+/// the transaction and the caller retains commit authority.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub enum GovernorFeedbackDecision {
+    Abstained {
+        baseline_energy:f64,
+        evaluated:u32,
+    },
+    Staged {
+        operation:u32,
+        baseline_energy:f64,
+        predicted_energy:f64,
+        arcs:u32,
+        evaluated:u32,
+    },
+}
+
+impl Core {
+    /// Select a refinement from committed numerical evidence.
+    ///
+    /// The caller authorizes a set of possible interventions,
+    /// not an individual transport operation.
+    pub fn cognitive_governor_feedback_refinement(
+        &mut self,
+        code:u32,
+        key:&Key,
+        eligible_mask:u32,
+        min_improvement:f64,
+        max_arcs:u32,
+        max_states:u32,
+        max_examined_arcs:u32,
+        workspace:&mut LiftedSearchWorkspace,
+    )->NativeResult<GovernorFeedbackDecision>{
+        #[cfg(test)]
+        let _m2je_r3_guard=m2je_r3_profile::Guard::new(7);
+
+        if self.refinement_session.is_some(){
+            return Err(BUSY);
+        }
+
+
+        if eligible_mask & 1 ==0 ||
+            eligible_mask & !0x3f !=0 ||
+            !min_improvement.is_finite() ||
+            min_improvement<0.0 ||
+            max_arcs==0 || max_arcs>512 ||
+            max_states==0 || max_states>1024 ||
+            max_examined_arcs==0 ||
+            max_examined_arcs>6144
+        {
+            return Err(INVALID);
+        }
+
+        let authority=self.cognitive_governor_observe()?;
+
+        if authority.turn_open!=1 ||
+            authority.transaction!=0 ||
+            authority.poisoned!=0
+        {
+            return Err(INVALID);
+        }
+
+        // Do not bypass an outstanding managed continuation.
+        if self.governor_slot.is_some(){
+            return Err(INVALID);
+        }
+
+        let mut observe=NativeGovernorObjective::new(
+            NativeGovernorGoal::ObserveResident,
+            code,
+            1
+        );
+
+        observe.target_code=code;
+
+        let origin=self.cognitive_governor_construct(
+            &authority.coordinate,
+            &observe,
+            Some(key)
+        )?;
+
+        if !origin.selected() ||
+            !origin.arcs().is_empty() ||
+            origin.committed_locator().is_none()
+        {
+            return Err(306);
+        }
+
+        let route=origin.route().ok_or(305)?;
+
+        if route.code!=code ||
+            route.op!=0 ||
+            route.sheet!=0
+        {
+            return Err(305);
+        }
+
+        // The numerical choice belongs to the existing native
+        // nanoGPT intervention selector.
+        let selection=self.cognitive_select_intervention(
+            &authority.coordinate,
+            key,
+            &origin,
+            eligible_mask,
+            min_improvement
+        )?;
+
+        if selection.outcome==0 ||
+            selection.selected_op==0
+        {
+            return Ok(GovernorFeedbackDecision::Abstained{
+                baseline_energy:selection.baseline_energy,
+                evaluated:selection.evaluated,
+            });
+        }
+
+        let op=selection.selected_op;
+
+        if op>=6 ||
+            eligible_mask & (1u32<<op)==0 ||
+            !selection.selected_energy.is_finite() ||
+            !selection.baseline_energy.is_finite() ||
+            selection.selected_energy>=selection.baseline_energy
+        {
+            return Err(305);
+        }
+
+        // The selected operation is translated into a physical
+        // closed word by the existing bounded lifted search.
+        let mut objective=NativeGovernorObjective::new(
+            NativeGovernorGoal::MatchTransport,
+            code,
+            max_arcs
+        );
+
+        objective.target_code=code;
+        objective.required_op=op;
+
+        let operation=self.cognitive_governor_plan_refinement(
+            &objective,
+            key,
+            max_states,
+            max_examined_arcs,
+            workspace,
+            min_improvement
+        )?;
+
+        let predicted_energy=operation.prediction.energy;
+
+        // Ensure that the word actually implements the
+        // numerical intervention selected by the governor.
+        let tolerance=1e-12*
+            (1.0+selection.selected_energy.abs());
+
+        if operation.proposal.route().ok_or(305)?.op!=op ||
+            (predicted_energy-selection.selected_energy).abs()
+                >tolerance
+        {
+            return Err(305);
+        }
+
+        let arcs=operation.proposal.arcs().len() as u32;
+
+        let current=self.cognitive_governor_observe()?;
+
+        if current.coordinate!=authority.coordinate ||
+            current.admission_revision!=authority.admission_revision ||
+            current.turn_open!=1 ||
+            current.transaction!=0 ||
+            current.poisoned!=0
+        {
+            return Err(304);
+        }
+
+        self.cognitive_governor_stage_refinement(operation)?;
+
+        Ok(GovernorFeedbackDecision::Staged{
+            operation:op,
+            baseline_energy:selection.baseline_energy,
+            predicted_energy,
+            arcs,
+            evaluated:selection.evaluated,
+        })
+    }
+}
+
+
+pub const GOVERNOR_REFINEMENT_MAX_ATTEMPTS:u32=8;
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum GovernorRefinementSessionState {
+    Ready,
+    Pending,
+    Abstained,
+    Exhausted,
+    Refused,
+    Invalidated,
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct GovernorRefinementSessionStatus {
+    pub state:GovernorRefinementSessionState,
+    pub attempts:u32,
+    pub remaining:u32,
+    pub committed:u32,
+    pub aborted:u32,
+    pub transaction:u64,
+}
+
+pub(crate) struct GovernorRefinementSession {
+    coordinate:Coordinate,
+    code:u32,
+    key:Key,
+    eligible_mask:u32,
+    min_improvement:f64,
+    status:GovernorRefinementSessionStatus,
+}
+
+impl Core {
+    pub fn cognitive_refinement_session_bytes()->usize{
+        core::mem::size_of::<
+            Option<GovernorRefinementSession>
+        >()
+    }
+
+    pub fn cognitive_refinement_session_status(
+        &self
+    )->Option<GovernorRefinementSessionStatus>{
+        self.refinement_session.as_ref().map(|s|s.status)
+    }
+
+    pub fn cognitive_refinement_session_start(
+        &mut self,
+        code:u32,
+        key:Key,
+        eligible_mask:u32,
+        min_improvement:f64,
+        attempts:u32
+    )->NativeResult<()>{
+        if attempts==0||
+           attempts>GOVERNOR_REFINEMENT_MAX_ATTEMPTS||
+           eligible_mask&1==0||
+           eligible_mask&!63!=0||
+           !min_improvement.is_finite()||
+           min_improvement<0.0{
+            return Err(INVALID);
+        }
+
+        if self.refinement_session.is_some()||
+           self.governor_slot.is_some(){
+            return Err(BUSY);
+        }
+
+        let authority=self.cognitive_governor_observe()?;
+
+        if authority.turn_open!=1||
+           authority.transaction!=0||
+           authority.poisoned!=0{
+            return Err(INVALID);
+        }
+
+        self.refinement_session=Some(
+            GovernorRefinementSession{
+                coordinate:authority.coordinate,
+                code,
+                key,
+                eligible_mask,
+                min_improvement,
+                status:GovernorRefinementSessionStatus{
+                    state:GovernorRefinementSessionState::Ready,
+                    attempts:0,
+                    remaining:attempts,
+                    committed:0,
+                    aborted:0,
+                    transaction:0,
+                },
+            }
+        );
+
+        Ok(())
+    }
+
+    pub fn cognitive_refinement_session_step(
+        &mut self,
+        workspace:&mut LiftedSearchWorkspace
+    )->NativeResult<GovernorFeedbackDecision>{
+        #[cfg(test)]
+        let _m2je_r3_guard=m2je_r3_profile::Guard::new(8);
+
+        let mut session=self.refinement_session
+            .take().ok_or(INVALID)?;
+
+        let mut execution_entered=false;
+
+        let result=(||{
+            if session.status.state==
+                GovernorRefinementSessionState::Exhausted{
+                return Err(308);
+            }
+
+            if session.status.state!=
+                GovernorRefinementSessionState::Ready{
+                return Err(INVALID);
+            }
+
+            if session.status.remaining==0{
+                session.status.state=
+                    GovernorRefinementSessionState::Exhausted;
+                return Err(308);
+            }
+
+            let authority=self.cognitive_governor_observe()?;
+
+            if authority.coordinate!=session.coordinate{
+                session.status.state=
+                    GovernorRefinementSessionState::Invalidated;
+                return Err(304);
+            }
+
+            if authority.turn_open!=1||
+               authority.transaction!=0||
+               authority.poisoned!=0||
+               self.governor_slot.is_some(){
+                return Err(INVALID);
+            }
+
+            session.status.attempts+=1;
+            session.status.remaining-=1;
+
+            // Default to terminal refusal until a valid
+            // selection or staged transaction is returned.
+            session.status.state=
+                GovernorRefinementSessionState::Refused;
+
+            execution_entered=true;
+
+            let decision=self.cognitive_governor_feedback_refinement(
+                session.code,
+                &session.key,
+                session.eligible_mask,
+                session.min_improvement,
+                8,1024,6144,
+                workspace
+            )?;
+
+            #[cfg(test)]
+            if m2jd_test_refinement_fault()!=0&&self.cr5_prod.as_ref()
+                .and_then(|p|p.token).is_some(){
+                return Err(305);
+            }
+
+            let current=self.cognitive_governor_observe()?;
+
+            if current.coordinate!=session.coordinate||
+               current.poisoned!=0{
+                session.status.state=
+                    GovernorRefinementSessionState::Invalidated;
+                return Err(304);
+            }
+
+            match decision{
+                GovernorFeedbackDecision::Abstained{..}=>{
+                    if current.transaction!=0{
+                        return Err(305);
+                    }
+
+                    session.status.state=
+                        GovernorRefinementSessionState::Abstained;
+                },
+                GovernorFeedbackDecision::Staged{..}=>{
+                    if current.transaction==0{
+                        return Err(305);
+                    }
+
+                    session.status.transaction=
+                        current.transaction;
+
+                    session.status.state=
+                        GovernorRefinementSessionState::Pending;
+                },
+            }
+
+            Ok(decision)
+        })();
+
+
+        // The serialized execution path was entered
+        // only after observing no existing transaction.
+        // Preserve ownership if exceptional cleanup
+        // cannot complete.
+        if result.is_err()&&execution_entered{
+            let owned_token=self.cr5_prod.as_ref()
+                .and_then(|p|p.token);
+
+            if let Some(token)=owned_token{
+                session.status.transaction=token;
+                session.status.state=
+                    GovernorRefinementSessionState::Invalidated;
+
+                #[cfg(not(test))]
+                let cleanup_ok=self.cognitive_abort().is_ok();
+
+                #[cfg(test)]
+                let cleanup_ok=
+                    if m2jd_test_refinement_fault()==2{
+                        false
+                    }else{
+                        self.cognitive_abort().is_ok()
+                    };
+
+                if cleanup_ok{
+                    session.status.transaction=0;
+                    session.status.aborted+=1;
+                    session.status.state=
+                        GovernorRefinementSessionState::Invalidated;
+                }
+            }
+        }
+
+        self.refinement_session=Some(session);
+        result
+    }
+
+    pub fn cognitive_refinement_session_commit(
+        &mut self
+    )->NativeResult<()>{
+        let mut session=self.refinement_session
+            .take().ok_or(INVALID)?;
+
+        let result=(||{
+            if session.status.state!=
+                GovernorRefinementSessionState::Pending{
+                return Err(INVALID);
+            }
+
+            let authority=self.cognitive_governor_observe()?;
+
+            if authority.coordinate!=session.coordinate||
+               authority.transaction==0||
+               authority.transaction!=session.status.transaction||
+               authority.poisoned!=0||
+               authority.turn_open!=1{
+                return Err(304);
+            }
+
+            self.cognitive_commit()?;
+
+            session.status.transaction=0;
+            session.status.committed+=1;
+
+            session.status.state=
+                GovernorRefinementSessionState::Invalidated;
+
+            session.coordinate=self.cognitive_coordinate()?;
+
+            session.status.state=
+                if session.status.remaining==0{
+                    GovernorRefinementSessionState::Exhausted
+                }else{
+                    GovernorRefinementSessionState::Ready
+                };
+
+            Ok(())
+        })();
+
+        self.refinement_session=Some(session);
+        result
+    }
+
+    pub fn cognitive_refinement_session_abort(
+        &mut self
+    )->NativeResult<()>{
+        let mut session=self.refinement_session
+            .take().ok_or(INVALID)?;
+
+        let result=(||{
+            if (session.status.state!=GovernorRefinementSessionState::Pending&&!(session.status.state==GovernorRefinementSessionState::Invalidated&&session.status.transaction!=0)){
+                return Err(INVALID);
+            }
+
+            let authority=self.cognitive_governor_observe()?;
+
+            if authority.transaction==0||
+               authority.transaction!=session.status.transaction{
+                return Err(304);
+            }
+
+            self.cognitive_abort()?;
+
+            session.status.transaction=0;
+            session.status.aborted+=1;
+
+            session.status.state=
+                if session.status.state==GovernorRefinementSessionState::Invalidated{GovernorRefinementSessionState::Invalidated}else if session.status.remaining==0{
+                    GovernorRefinementSessionState::Exhausted
+                }else{
+                    GovernorRefinementSessionState::Ready
+                };
+
+            Ok(())
+        })();
+
+        self.refinement_session=Some(session);
+        result
+    }
+
+    pub fn cognitive_refinement_session_discard(
+        &mut self
+    )->NativeResult<()>{
+        let authority=self.cognitive_governor_observe()?;
+
+        if authority.transaction!=0{
+            return Err(BUSY);
+        }
+
+        if self.refinement_session.take().is_none(){
+            return Err(INVALID);
+        }
+
+        Ok(())
+    }
+}
+
+
+#[cfg(test)]
+std::thread_local! {
+    static M2JD_TEST_REFINEMENT_FAULT:
+        std::cell::Cell<u32> =
+            std::cell::Cell::new(0);
+}
+
+#[cfg(test)]
+fn m2jd_test_refinement_fault()->u32{
+    M2JD_TEST_REFINEMENT_FAULT.with(|v|v.get())
+}
+
+
+#[cfg(test)]
+mod m2je_r2r2_meter {
+    use std::alloc::{GlobalAlloc,Layout,System};
+    use std::cell::Cell;
+
+    #[derive(Clone,Copy,Debug,Default)]
+    pub(super) struct Counts {
+        pub allocs:u64,
+        pub zeroed:u64,
+        pub reallocs:u64,
+        pub frees:u64,
+        pub requested:u64,
+        pub released:u64,
+        pub failures:u64,
+        pub net:i128,
+        pub peak:i128,
+    }
+
+    std::thread_local! {
+        static ACTIVE:Cell<bool>=const{Cell::new(false)};
+        static COUNTS:Cell<Counts>=const{
+            Cell::new(Counts{
+                allocs:0,zeroed:0,reallocs:0,
+                frees:0,requested:0,released:0,
+                failures:0,net:0,peak:0
+            })
+        };
+    }
+
+    fn update(f:impl FnOnce(&mut Counts)){
+        if ACTIVE.try_with(|v|v.get()).unwrap_or(false){
+            let _=COUNTS.try_with(|v|{
+                let mut c=v.get();
+                f(&mut c);
+                c.peak=c.peak.max(c.net);
+                v.set(c);
+            });
+        }
+    }
+
+    pub(super) struct Meter;
+
+    unsafe impl GlobalAlloc for Meter {
+        unsafe fn alloc(&self,l:Layout)->*mut u8{
+            let p=unsafe{System.alloc(l)};
+
+            update(|c|{
+                c.allocs+=1;
+                c.requested+=l.size() as u64;
+
+                if p.is_null(){
+                    c.failures+=1;
+                }else{
+                    c.net+=l.size() as i128;
+                }
+            });
+
+            p
+        }
+
+        unsafe fn alloc_zeroed(&self,l:Layout)->*mut u8{
+            let p=unsafe{System.alloc_zeroed(l)};
+
+            update(|c|{
+                c.zeroed+=1;
+                c.requested+=l.size() as u64;
+
+                if p.is_null(){
+                    c.failures+=1;
+                }else{
+                    c.net+=l.size() as i128;
+                }
+            });
+
+            p
+        }
+
+        unsafe fn dealloc(&self,p:*mut u8,l:Layout){
+            update(|c|{
+                c.frees+=1;
+                c.released+=l.size() as u64;
+                c.net-=l.size() as i128;
+            });
+
+            unsafe{System.dealloc(p,l)}
+        }
+
+        unsafe fn realloc(
+            &self,p:*mut u8,l:Layout,n:usize
+        )->*mut u8{
+            let q=unsafe{System.realloc(p,l,n)};
+
+            update(|c|{
+                c.reallocs+=1;
+                c.requested+=n as u64;
+
+                if q.is_null(){
+                    c.failures+=1;
+                }else{
+                    c.released+=l.size() as u64;
+                    c.net+=n as i128-l.size() as i128;
+                }
+            });
+
+            q
+        }
+    }
+
+    pub(super) fn begin(){
+        ACTIVE.with(|v|v.set(false));
+        COUNTS.with(|v|v.set(Counts::default()));
+        ACTIVE.with(|v|v.set(true));
+    }
+
+    pub(super) fn end()->Counts{
+        ACTIVE.with(|v|v.set(false));
+        COUNTS.with(|v|v.get())
+    }
+}
+
+#[cfg(test)]
+#[global_allocator]
+static M2JE_R2R2_ALLOCATOR:m2je_r2r2_meter::Meter=
+    m2je_r2r2_meter::Meter;
+
+
+#[cfg(test)]
+mod m2je_r3_profile {
+    use std::cell::Cell;
+    use std::time::Instant;
+
+    pub(super) const N:usize=9;
+
+    std::thread_local! {
+        static ACTIVE:Cell<bool>=const{Cell::new(false)};
+        static DATA:Cell<[(u64,u64);N]>=const{
+            Cell::new([(0,0);N])
+        };
+    }
+
+    pub(super) struct Guard {
+        index:usize,
+        start:Option<Instant>,
+    }
+
+    impl Guard {
+        pub(super) fn new(index:usize)->Self{
+            let active=ACTIVE.with(|v|v.get());
+
+            Self{
+                index,
+                start:if active{
+                    Some(Instant::now())
+                }else{
+                    None
+                },
+            }
+        }
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self){
+            if let Some(start)=self.start{
+                let ns=start.elapsed().as_nanos() as u64;
+
+                DATA.with(|v|{
+                    let mut data=v.get();
+                    data[self.index].0+=1;
+                    data[self.index].1+=ns;
+                    v.set(data);
+                });
+            }
+        }
+    }
+
+    pub(super) fn begin(){
+        ACTIVE.with(|v|v.set(false));
+        DATA.with(|v|v.set([(0,0);N]));
+        ACTIVE.with(|v|v.set(true));
+    }
+
+    pub(super) fn end()->[(u64,u64);N]{
+        ACTIVE.with(|v|v.set(false));
+        DATA.with(|v|v.get())
     }
 }

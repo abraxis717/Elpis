@@ -23,6 +23,7 @@ build_standalone.sh
 docs/AMENDMENT_4.md
 docs/BUILD.md
 docs/ELPIS_MISSION.md
+docs/GPTMONODROMY_CONTEXT_GOVERNOR.md
 docs/GPTMONODROMY_FOUNDATION.md
 docs/PUBLICATION_CANDIDATE.md
 docs/provenance/CR6/NOTICE
