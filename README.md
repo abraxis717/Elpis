@@ -44,3 +44,7 @@ See [native foundational operational substrate](docs/GPTMONODROMY_FOUNDATION.md)
 ## Bounded context and deterministic governor
 
 See [context and governor qualification](docs/GPTMONODROMY_CONTEXT_GOVERNOR.md). Darwin functional and measured resource arms passed. Successor Linux CI and full latency acceptance remain outstanding.
+
+## FuryanLocusOracle
+
+See [native relational oracle qualification](docs/FURYAN_LOCUS_ORACLE.md).

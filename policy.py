@@ -118,34 +118,34 @@ EXTRA.update({
 })
 
 EXTRA.update({
-    'source/native/geodome/context/include/elpis/geodome_context.h': '2369292859870e8835ead21819ba186d5d05ef329edfd111b5b1fc6cf33bbf4e',
-    'source/native/geodome/context/include/elpis/geodome_context_geometry.h': '80aa03b1b3c0ab23a9e44ea3517ee2684a3ed8bf3d9ba4eed0fc643b8c3cd3a5',
-    'source/native/geodome/context/src/geodome_context.c': 'ae2d50e90dce6d53a284b4977b30b4000de5fa44ed465c17d5e72c7d1a326cac',
-    'source/native/geodome/context/src/geodome_context_geometry.c': 'ce55ada698c8ecb467ae7398c5e1ed3fb9684a56ec5ed70e35e923f54f667d7f',
-    'source/native/geodome/context/tests/batch.c': 'a05f7c9f05c774684f99154e8c3617d2341bda476dfa59f4d35fa128387a115c',
-    'source/native/geodome/context/tests/faults.c': '747747e273c5ecf7a2b8598128595dd65ebb87ec2b20f3b848d4ce2c7c565e75',
-    'source/native/geodome/context/tests/generation.c': '74406de40469f68b168d4273b89a8a46227d04a38f536f48b0869ca39b62135a',
-    'source/native/geodome/context/tests/geometry.c': 'c71638c4e3071c74f4313c4a4d6ec0c8744db24369e2b75e826156e0d55c49b6',
-    'source/native/geodome/context/tests/qualify.c': '296baab03bbc1cd80788ee4d4f708d576ef4bab38e27b889cf6c37039bbec9b4',
-    'source/native/geodome/docs/G0_ADDRESSABILITY.md': '7e3f8dffcdc295cd7dd39e43c1beb13068aba04dc6b66fc336923751e7f5d9da',
-    'source/native/geodome/sparse/tests/adjacency.c': 'd77941780f3cd351f5ece88be42e906783fc7210ae154ff80b79ea791ed4c96d',
-    'source/native/geodome/sparse/tests/edge_rank.c': '7966c05901ef51c1ade9e41f7778c640a0389102a06abcf5d6ab7b123393cd98',
-    'source/native/geodome/sparse/tests/embedded.c': 'dbf29ca39694d032fe19394fa10e637274880937e6e4b3f7cbeaa60c04b6c31e',
-    'source/native/geodome/sparse/tests/image_generate.c': '48e7a8a5ae63f819cb61b99601b0c8de7abc63c5c42ba88baf30fb233882cdcc',
-    'source/native/geodome/sparse/tests/image_standalone.c': 'be113ef1e1e6dbb35edb6d87ac62643caffed24892fc31f8132684497317f8e8',
-    'source/native/geodome/sparse/tests/ownership.c': '06e7a7d05cdfe7ef69f22381b02ef2c32056f794983079ef2130c689fc383067',
-    'source/native/geodome/sparse/tests/packed.c': 'a0bb95728cea4e1d565d548d81e8dd64f627807d3392be3628cc9a78b07dd65c',
-    'source/native/geodome/sparse/tests/procedural.c': '76b5e9133dc80ec5b63d981330e154ea8a85938108536c09753e676e7c5f48ee',
-    'source/native/geodome/sparse/tests/unified.c': '3596b184b3a97dc04240505db1591f4b52f220c6e6aa8bbebd059579194f54bf',
-    'source/native/geodome/sparse/tools/generate_embedded.py': 'cc5cafadc1fe6afb7a099b0e5a747d2c30552ed56915b76908e9a78228ccfa14',
+    'source/native/Geodome/context/include/elpis/geodome_context.h': '2369292859870e8835ead21819ba186d5d05ef329edfd111b5b1fc6cf33bbf4e',
+    'source/native/Geodome/context/include/elpis/geodome_context_geometry.h': '80aa03b1b3c0ab23a9e44ea3517ee2684a3ed8bf3d9ba4eed0fc643b8c3cd3a5',
+    'source/native/Geodome/context/src/geodome_context.c': 'ae2d50e90dce6d53a284b4977b30b4000de5fa44ed465c17d5e72c7d1a326cac',
+    'source/native/Geodome/context/src/geodome_context_geometry.c': 'ce55ada698c8ecb467ae7398c5e1ed3fb9684a56ec5ed70e35e923f54f667d7f',
+    'source/native/Geodome/context/tests/batch.c': 'a05f7c9f05c774684f99154e8c3617d2341bda476dfa59f4d35fa128387a115c',
+    'source/native/Geodome/context/tests/faults.c': '747747e273c5ecf7a2b8598128595dd65ebb87ec2b20f3b848d4ce2c7c565e75',
+    'source/native/Geodome/context/tests/generation.c': '74406de40469f68b168d4273b89a8a46227d04a38f536f48b0869ca39b62135a',
+    'source/native/Geodome/context/tests/geometry.c': 'c71638c4e3071c74f4313c4a4d6ec0c8744db24369e2b75e826156e0d55c49b6',
+    'source/native/Geodome/context/tests/qualify.c': '296baab03bbc1cd80788ee4d4f708d576ef4bab38e27b889cf6c37039bbec9b4',
+    'source/native/Geodome/docs/G0_ADDRESSABILITY.md': '7e3f8dffcdc295cd7dd39e43c1beb13068aba04dc6b66fc336923751e7f5d9da',
+    'source/native/Geodome/sparse/tests/adjacency.c': 'd77941780f3cd351f5ece88be42e906783fc7210ae154ff80b79ea791ed4c96d',
+    'source/native/Geodome/sparse/tests/edge_rank.c': '7966c05901ef51c1ade9e41f7778c640a0389102a06abcf5d6ab7b123393cd98',
+    'source/native/Geodome/sparse/tests/embedded.c': 'dbf29ca39694d032fe19394fa10e637274880937e6e4b3f7cbeaa60c04b6c31e',
+    'source/native/Geodome/sparse/tests/image_generate.c': '48e7a8a5ae63f819cb61b99601b0c8de7abc63c5c42ba88baf30fb233882cdcc',
+    'source/native/Geodome/sparse/tests/image_standalone.c': 'be113ef1e1e6dbb35edb6d87ac62643caffed24892fc31f8132684497317f8e8',
+    'source/native/Geodome/sparse/tests/ownership.c': '06e7a7d05cdfe7ef69f22381b02ef2c32056f794983079ef2130c689fc383067',
+    'source/native/Geodome/sparse/tests/packed.c': 'a0bb95728cea4e1d565d548d81e8dd64f627807d3392be3628cc9a78b07dd65c',
+    'source/native/Geodome/sparse/tests/procedural.c': '76b5e9133dc80ec5b63d981330e154ea8a85938108536c09753e676e7c5f48ee',
+    'source/native/Geodome/sparse/tests/unified.c': '3596b184b3a97dc04240505db1591f4b52f220c6e6aa8bbebd059579194f54bf',
+    'source/native/Geodome/sparse/tools/generate_embedded.py': 'cc5cafadc1fe6afb7a099b0e5a747d2c30552ed56915b76908e9a78228ccfa14',
 })
 
 
 # GPTMonodromy foundational publication authority.
-EXTRA.pop('source/native/geodome/context/include/elpis/geodome_context.h',None)
-EXTRA.pop('source/native/geodome/context/include/elpis/geodome_context_geometry.h',None)
-EXTRA.pop('source/native/geodome/context/src/geodome_context.c',None)
-EXTRA.pop('source/native/geodome/context/src/geodome_context_geometry.c',None)
+EXTRA.pop('source/native/Geodome/context/include/elpis/geodome_context.h',None)
+EXTRA.pop('source/native/Geodome/context/include/elpis/geodome_context_geometry.h',None)
+EXTRA.pop('source/native/Geodome/context/src/geodome_context.c',None)
+EXTRA.pop('source/native/Geodome/context/src/geodome_context_geometry.c',None)
 EXTRA['docs/GPTMONODROMY_FOUNDATION.md']='307490edcbdefbcb1cf9908b01d7af6e6410c69dbe1cc6fa72e398597a4d7bb9'
 
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -164,9 +164,10 @@ def files(root):
   if p.is_file():out.add(p.relative_to(root).as_posix())
  return out
 def component(p):
+ if p.startswith('native/FuryanLocusOracle/'):return 'furyan_locus_oracle'
  if p.startswith('native/GPTMonodromy/'):return 'gptmonodromy'
  if p.startswith('native/nanoGPT/'):return 'nanogpt'
- for pre,name in [('native/GPTMonodromy/','gptmonodromy'),('native/nanoGPT/','nanogpt'),('native/H_ECS/','hecs'),('native/geodome/','geodome'),('native/cgc/','cgc'),('native/ECS_G/','shared_cubic_math'),('native/ECS_C/session/','session'),('native/ECS_C/enrollment/','enrollment'),('native/substrate/','shared_hash'),('native/runtime/model_protocol/','model_host'),('native/runtime/','runtime_core')]:
+ for pre,name in [('native/GPTMonodromy/','gptmonodromy'),('native/nanoGPT/','nanogpt'),('native/H_ECS/','hecs'),('native/Geodome/','geodome'),('native/CGC/','cgc'),('native/ECS_G/','shared_cubic_math'),('native/ECS_C/session/','session'),('native/ECS_C/enrollment/','enrollment'),('native/substrate/','shared_hash'),('native/runtime/model_protocol/','model_host'),('native/runtime/','runtime_core')]:
   if p.startswith(pre):return name
  raise AssertionError(p)
 G0_ADDRESSABILITY={
@@ -188,11 +189,11 @@ def model(rows,history_sha,amendment_sha,build_sha):
  for p in sorted(rows):groups.setdefault(component(p),[]).append(p)
  return {'schema':'elpis.successor.system.v1','identity':{'name':'Elpis native cognitive substrate','profile':'SUCCESSOR_PUBLIC_SOURCE_CANDIDATE','publication':'SOURCE_EXPORT_AUTHORIZED','legacy_abi_v8':'SEALED_CR6_COMPATIBILITY_ONLY','model_wire_abi':1,'operator_wire_abi':1},'authority':{'legacy_commit':BASE,'parent_result_sha256':PARENT_RESULT,'source_manifest_sha256':PARENT_MANIFEST,'historical_mission_sha256':history_sha,'amendment_sha256':amendment_sha,'build_declaration_sha256':build_sha},'mission':{'division':ROLES,'neural_dataflow':'independent frozen model inference; optional asynchronous proposals and reads','native_dataflow':'guarded pipe capabilities -> serialized dispatcher -> metered native transaction -> ECS_C evidence and Geodome/CGC state','amendment_3':'PRESERVED','amendment_4':'OPERATIVE_SUCCESSOR_DEV_PROFILE','legacy_profile':'PRESERVED_SEALED_CR6'},'invariants':INVARIANTS,'geodome_addressability':G0_ADDRESSABILITY,'gptmonodromy':{'native_owner_observation':'SUPPORTED_DARWIN_RELEASE','production_archive_objects':21,'mathematical_kernel':'CONSERVED_M1','training_required_for_observation':False,'operational_word_selection':False, 'typed_word_observation':True, 'typed_adjacent_destination':True, 'resident_neighborhood_discovery':True, 'bounded_prefix_paging':True, 'geometric_coverage_arms':13, 'curvature_anchor_count':12, 'darwin_release_owner_tests':17, 'antipodal_pairing_qualified':True, 'geodesic_attention_qualified':False, 'intrinsic_anchor_routing_qualified': True, 'intrinsic_anchor_owner_targeted_qualified': True, 'intrinsic_anchor_axes': 6, 'intrinsic_anchor_vertices': 12, 'intrinsic_descriptor_bytes': 6, 'intrinsic_descriptor_unique_vertices': 144002, 'intrinsic_anchor_shortest_step_cases': 1728012, 'intrinsic_anchor_persistent_distance_bytes': 0, 'intrinsic_anchor_full_owner_regression': False,'effectful_operation_admission':False,'full_linux_owner_qualification':'PENDING','public_wire_extension':False},'limits':LIMITS,'claims':CLAIMS,'build':{'source_files':91,'native_translation_units':23,'native_dependency_files':69,'rust_compile_inputs':15,'native_archives':ARCHIVES,'native_archive_hash_scope':'HISTORICAL_REFERENCE','legacy_root_graph':False,'elpis_dso_dependencies':0,'build_entry':'build.sh','source_root':'source','components':groups},'interfaces':{'model':['INSPECT','LOOKUP','READ_ROW','PROPOSE_ADAPT'],'operator':['STATUS','REVIEW','APPROVE','REJECT'],'operator_enrollment_wire':False,'private_rust_api':'DEV_ONLY','production_genesis':'EMPTY','observed_model_disconnect':'CANCEL_PENDING_RETAIN_COMMITTED','observed_operator_disconnect':'CANCEL_PENDING_READ_ONLY_SURVIVAL'},'publication':{'allowlist':sorted(META|set(EXTRA)|{'source/'+p for p in rows}),'unlicensed_crates':[],'public_baseline':'ba7cf4aaca6c52cc1d8f29cc5d4cdbe106f38a63','owner_authorization':True,'first_party_license_authorization':'APACHE_2_0_WITHIN_OWNER_RIGHTS','publication_authorization':True,'provenance_clearance':'OWNER_APPROVED_WITHIN_RIGHTS','source_deletion_authorized':False}}
 # Qualified successor source manifest. Historical parent identity remains immutable.
-SUCCESSOR_MANIFEST='4c2167c2b399db9f01ab1d99cb00809b8dc78a4791942afe2c66184a1e49271e'
+SUCCESSOR_MANIFEST='90d1eafac51cd8a2f0194c5b69de5a55e3eb09f274cf01d7abb5253294fddcea'
 
 def validate(root,expected_manifest=SUCCESSOR_MANIFEST,expected_history=HISTORY_SHA):
  assert root.is_dir() and not root.is_symlink(); b=(root/'source.sha256').read_bytes();assert sha(b)==expected_manifest
- rows=manifest(b);assert len(rows)==91 and not REMOVED&set(rows)
+ rows=manifest(b);assert len(rows)==106 and not REMOVED&set(rows)
  assert files(root)==META|set(EXTRA)|{'source/'+p for p in rows},'package positive allowlist'
  for p,h in rows.items():assert digest(root/'source'/p)==h,p
  for p,h in EXTRA.items():assert digest(root/p)==h,p
@@ -279,6 +280,62 @@ def readme(d):
         + 'Successor Linux CI and full latency acceptance remain outstanding.\n'
     )
 
+
+
+# FURYAN_NATIVE_R1_SUCCESSOR
+
+_furyan_predecessor_model = model
+_furyan_predecessor_readme = readme
+
+def model(rows,history_sha,amendment_sha,build_sha):
+    d=_furyan_predecessor_model(
+        rows,history_sha,amendment_sha,build_sha
+    )
+
+    d['build']['source_files']=len(rows)
+    d['build']['native_translation_units']=30
+
+    d['gptmonodromy'].update({
+        'production_archive_objects':30,
+        'darwin_release_owner_tests':67,
+        'native_asan_ubsan_integrated_tests':67,
+        'full_linux_owner_qualification':'PENDING'
+    })
+
+    d['furyan_locus_oracle']={
+        'native_successor':'R1',
+        'max_operations':60,
+        'ranks':9,
+        'max_loci':480,
+        'physical_ports':60,
+        'proper_rotations':60,
+        'generic_owner_advisory':True,
+        'single_port_effectful_execution':True,
+        'multi_operation_effectful_execution':False,
+        'allocation_measured_turns':20512,
+        'measured_allocator_operations':0,
+        'allocation_instrumented_tests':69,
+        'native_sanitizer_tests':67,
+        'dynamic_native_stack_records':0,
+        'cumulative_stack_high_water':'NOT_MEASURED',
+        'abort_lifecycle_p99_ns':36135,
+        'commit_lifecycle_p99_ns':43643,
+        'persistent_operational_state':False,
+        'historical_r0_compatibility':'NOT_ESTABLISHED',
+        'linux_ci':'PENDING'
+    }
+
+    return d
+
+def readme(d):
+    return (
+        _furyan_predecessor_readme(d)
+        + '\n## FuryanLocusOracle\n\n'
+        + 'See [native relational oracle qualification]'
+          '(docs/FURYAN_LOCUS_ORACLE.md).\n'
+    )
+
+EXTRA = {'.github/workflows/gptmonodromy.yml': '95cb122f4891bdabab5b1d1c44897c53e5bb49c68bde63ef4d48a2b838547ce3', '.github/workflows/native.yml': 'ceaf564bf1bdb6486609ee1f154c320d0cec36d585e4449ab09484c3cb8eaad9', 'CONTRIBUTORS.md': 'bce3894fadae513ee9d12cec4a5abb0901255ac23aa4fedc4b06890ad9dc8f47', 'LICENSE': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4', 'LICENSES/Apache-2.0.txt': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4', 'LICENSES/DS4-MIT.txt': '4a8a1358f5b048627d71e4988de0bafd386f4988991929629e6cb9e29b7b9b2f', 'LICENSES/DeepSeek-V41-MIT.txt': 'f2c6c602815669d292889e5be8c802f2ed950653b77999b1584e8e6aed25d040', 'LICENSES/DeepSeek-recipe-MIT.txt': 'ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be', 'LICENSES/DeepSeek-tokenizer-MIT.txt': '6e4c38e1172f42fdbff13edf9a7a017679fb82b0fde415a3e8b3c31c6ed4a4e4', 'LICENSES/DeepSpec-MIT.txt': '474817ff0d848f0d44cea7f5ac0b488fe74f599f2a656476a94f215e5e4094c7', 'LICENSES/MULATTICE_MIT.txt': '1126322e2cc8d165adc4c792eeb195717de2bcc7b39be1ce77959d78e87ef685', 'LICENSES/NATIVE_PROVENANCE.md': 'd105baaa48a45dbbe4c140a81762ac43372201e59647a939432733d3fe5aa725', 'LICENSES/PROVENANCE.md': '0306e9c5788fd9c26f2a66bb8e2094400461bcc1963cfbde22ef448b55981c2f', 'LICENSES/cgc/LICENSE': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4', 'LICENSES/hexaflake/LICENSE': 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4', 'LICENSES/hexaflake/NOTICE': '7349216806d083f687ccb94fdba9738f20663e2fb5248084fc3e488178235ae3', 'LICENSES/hexaflake/licenses/CPython.txt': '78b12c3a81360b357002334f0e70ea0e92eebf7a9b358805c03c48484945f3bb', 'NOTICE': 'b0ad3905c694a7283e1778b1e61f44c3b70dbf0dbaa614eca5d6805f68a69b95', 'docs/BUILD.md': '05f5c5e89af515c9c28dfc62ff760dabc76c7b9c4649d8251f0c3a64ba72ce7a', 'docs/FURYAN_LOCUS_ORACLE.md': 'a5f0c44870c25c5cf4871ede88540e4f987827c5043067eed7159688fe32783d', 'docs/GPTMONODROMY_CONTEXT_GOVERNOR.md': '51c212d40ede7136ea858888c77d4f3717fd427ccfb9b07c892b69149cd53750', 'docs/GPTMONODROMY_FOUNDATION.md': '307490edcbdefbcb1cf9908b01d7af6e6410c69dbe1cc6fa72e398597a4d7bb9', 'docs/PUBLICATION_CANDIDATE.md': '0031f3eb0eb6032879f8424e337c6432140f8822ea7be414ad3ce37faac88cfb', 'docs/provenance/CR6/NOTICE': '2a38179b5b97b3dc4e74d399b6a2c21bff330fbbff358a7ccf160b7b61da9144', 'docs/provenance/CR6/native/ECS_C/enrollment/PROVENANCE.md': '5889f74709894f697241e18c83f762039de579d75eadde1eff636bdb097d727c', 'docs/provenance/CR6/native/cgc/POOL_PROVENANCE.md': '5e0e0c753acfda140e9f8bb31918887d39e7dccf6dad7796149e86f8c8f0af6e', 'docs/provenance/CR6/native/cgc/PROVENANCE.md': '664f46f7d1017dc5128d4d00b9cad373265e0404bafead708dd459d9f268c6ae', 'docs/provenance/CR6/native/geodome/PROVENANCE.md': 'ec5661df10d5a23f53cffdb33dc4c0430786403050a8033378d2f183cc910c08', 'docs/provenance/CR6/native/geodome/scheduler/PROVENANCE.md': '1d693bdc8edeb02e1c3e40d0fbcc7ffea5d1bf80f562dc77fe00fe798ed7ef27', 'docs/provenance/CR6/native/geodome/state/PROVENANCE.md': '3d95f8559054b2d71be2f740cf89927f7031c10ff4aaf2c3ce028994212b5e3b', 'docs/provenance/CR6/native/runtime/cognitive_binding/PROVENANCE.md': '2865a7c0f50f00e2849cd22496f2b06d6f6b755e610054085cff74f9799ae9c4', 'docs/provenance/CR6/native/runtime/cognitive_transaction/ADAPTATION_PROVENANCE.md': '0820b2e55525b47706342d850a58079ac7661f4e3683a85ffac85487b9e240c4', 'docs/provenance/CR6/native/runtime/cognitive_transaction/COUPLED_PROVENANCE.md': '805cce8f0184dff3946b66ce563b1db02145f991e77b80f692c2236dce3a7564', 'docs/provenance/CR6/native/runtime/cognitive_transaction/PROVENANCE.md': 'ac75725a5a91ac8f2c57750cce401ea344357d1bbb486b94c798c2cc8c1e87b1', 'docs/provenance/CR6/native/runtime/cognitive_transaction/TRANSPORT_PROVENANCE.md': '0a15aad153e248d7c4113b14e702bd4924cf9ed2410071f335d6bd446da2f093', 'source/native/FuryanLocusOracle/README.md': '0ddb19b81983c5fcad95c79753e1943db9e3ea5bbcf2f7130121258b8cac7837', 'source/native/FuryanLocusOracle/reference/FURYAN_R1_CONTRACT.md': 'b4a211212d62fa5afc84fc553b5e0aea4b7e02cea73668f30db3935d1b8297aa', 'source/native/FuryanLocusOracle/tests/geometry.c': '0bf6113ab1e5b1dcde48e639e14283a103b50dddbebcb314868b0ec263b3be0d', 'source/native/FuryanLocusOracle/tests/masked.c': '2f2aa88b51812182a833a35d7b82fa0416879a03d3c3e4ad334b3049d7d7249f', 'source/native/FuryanLocusOracle/tests/resolve.c': '446339c84f3c3e6989f3cb7feb20877c54c29b48304ec4704c7061dea7e95fbb', 'source/native/FuryanLocusOracle/tests/revision.c': 'aa183fe536833bbd73eac91b2c2ebc810c9300853eefbfc36d526b67e98d8f03', 'source/native/FuryanLocusOracle/tests/symmetry.c': 'dd8f9e00055d8fc7920602bb3f4c074a0aa0773e0aa6e99c5a268e1b168f107d', 'source/native/FuryanLocusOracle/tests/verify.c': '43772f37d6e00a965a2b6c67b9ece4c375b06338e14691d13fc8a02784dc66ca', 'source/native/GPTMonodromy/README.md': '76db51310849a43944236c6b13fd86b0a21f1020c7b0455431d68ef84f82bc10', 'source/native/GPTMonodromy/docs/M0_PROFILE.txt': '56817fabd34f5e352bc20533a0824fe910688664749486ce85f6daeda519c04c', 'source/native/GPTMonodromy/docs/M0_RESULTS.md': '713e81718c0e6bef487334862b71e69fa59b4962b8aed410c738060712aa4809', 'source/native/GPTMonodromy/run.sh': '3b54f3bb311017961dded5e09bb074c16bc4996a37e001120ec2d0485fbf9fd0', 'source/native/GPTMonodromy/tests/audit.c': '6690a4078aaf587021085ca9feea6acb5f81ee33ac335f1e2ce5fdc1035b4717', 'source/native/GPTMonodromy/tests/bench.c': '410866ac41e2c62494769c8b2067e2269b37b70e48594094f374c65db43eb8da', 'source/native/GPTMonodromy/tests/check.sh': 'f360f86f188c29acc3a2e67dd44e5d418fdd16d70e2e33b4833a7f7272e84cf6', 'source/native/GPTMonodromy/tests/oracle.py': 'c3462278b18079d94195c9f5df65f06f14aecb7e00d9c1a8d1b92780e9ffd3db', 'source/native/GPTMonodromy/tests/owner.rs': 'e5533d480378624b7f3d3efeb8292e021cf420298261a5736cdeac56c54aefd6', 'source/native/GPTMonodromy/tests/sanitize.sh': '405cd3c69f21b2b9ea3df9d31b5f742df2aa2ea725f694b213eeffbd4fdc0726', 'source/native/GPTMonodromy/tests/verify.c': '283168ec5ec6592cb6c6d4fd2d6167f8b884e07ef81a39b25faeeffab5c3f1bd', 'source/native/Geodome/context/tests/batch.c': 'a05f7c9f05c774684f99154e8c3617d2341bda476dfa59f4d35fa128387a115c', 'source/native/Geodome/context/tests/faults.c': '747747e273c5ecf7a2b8598128595dd65ebb87ec2b20f3b848d4ce2c7c565e75', 'source/native/Geodome/context/tests/generation.c': '74406de40469f68b168d4273b89a8a46227d04a38f536f48b0869ca39b62135a', 'source/native/Geodome/context/tests/geometry.c': 'c71638c4e3071c74f4313c4a4d6ec0c8744db24369e2b75e826156e0d55c49b6', 'source/native/Geodome/context/tests/qualify.c': '296baab03bbc1cd80788ee4d4f708d576ef4bab38e27b889cf6c37039bbec9b4', 'source/native/Geodome/docs/G0_ADDRESSABILITY.md': '7e3f8dffcdc295cd7dd39e43c1beb13068aba04dc6b66fc336923751e7f5d9da', 'source/native/Geodome/sparse/tests/adjacency.c': 'd77941780f3cd351f5ece88be42e906783fc7210ae154ff80b79ea791ed4c96d', 'source/native/Geodome/sparse/tests/edge_rank.c': '7966c05901ef51c1ade9e41f7778c640a0389102a06abcf5d6ab7b123393cd98', 'source/native/Geodome/sparse/tests/embedded.c': 'dbf29ca39694d032fe19394fa10e637274880937e6e4b3f7cbeaa60c04b6c31e', 'source/native/Geodome/sparse/tests/image_generate.c': '48e7a8a5ae63f819cb61b99601b0c8de7abc63c5c42ba88baf30fb233882cdcc', 'source/native/Geodome/sparse/tests/image_standalone.c': 'be113ef1e1e6dbb35edb6d87ac62643caffed24892fc31f8132684497317f8e8', 'source/native/Geodome/sparse/tests/ownership.c': '06e7a7d05cdfe7ef69f22381b02ef2c32056f794983079ef2130c689fc383067', 'source/native/Geodome/sparse/tests/packed.c': 'a0bb95728cea4e1d565d548d81e8dd64f627807d3392be3628cc9a78b07dd65c', 'source/native/Geodome/sparse/tests/procedural.c': '76b5e9133dc80ec5b63d981330e154ea8a85938108536c09753e676e7c5f48ee', 'source/native/Geodome/sparse/tests/unified.c': '3596b184b3a97dc04240505db1591f4b52f220c6e6aa8bbebd059579194f54bf', 'source/native/Geodome/sparse/tools/generate_embedded.py': 'cc5cafadc1fe6afb7a099b0e5a747d2c30552ed56915b76908e9a78228ccfa14', 'source/native/H_ECS/README.md': 'c725b5a95b7e037ce94aaf641ddbea07b745b00f734e6c6a3cb4f2f8fd49f090', 'source/native/H_ECS/build.sh': 'dba520e9d63dd4771187f4f748f19d21770cd8da2cf8ad81cd3825f538d500ac', 'source/native/H_ECS/docs/ARCHITECTURE.md': 'd61870e34415d4cc708e5fd97bbe03b72fba4932260638be80cb50e7aa7696fc', 'source/native/H_ECS/docs/QUALIFICATION.md': '65cf9eb3f7b44678732ed6cca834aacb29958a5f916a03a83a24855e8edb7def', 'source/native/H_ECS/docs/QUALIFICATION_SCOPE.md': '46584f88a5c3d545cc1eea8b92abe652fde4ede03d5679a9d5a41d592de44fe2', 'source/native/H_ECS/docs/R0_QUALIFICATION.md': 'c29277220d06aa09a929b93d01e7b35f5b9b771a0a5448fa95dccbdb3b81da29', 'source/native/H_ECS/docs/SOURCE_MANIFEST.sha256': '10c8920919304e71df2d2df683f8d418249741017aaf500ef4607c002344c0d7', 'source/native/H_ECS/docs/TEMPORAL_FACULTIES.md': '4203c85ffcb3b9540c99c770dd48c976a3dbc6aa4bbfa68766ae4b477cabac4e', 'source/native/H_ECS/include/elpis/hecs.h': 'acf406c5ce612c9d792afdcc8f0710cfbac9d6b632dc2c60ecc9f2012192264f', 'source/native/H_ECS/include/elpis/hecs_admission.h': '1f062d0499bb6af0940a69cbd09b4e35aa19c04c73c6c799a88e8e2b5f635901', 'source/native/H_ECS/include/elpis/hecs_bound.h': '195d7d2bf7b297cbf99a92f58bd9e09c1bb8a658806cdbad16f6efa9452dbc01', 'source/native/H_ECS/include/elpis/hecs_compact.h': 'e494f5039de4108d2dd104d4d3a27179011e899aa2fa38d022bfcd765943fa2e', 'source/native/H_ECS/include/elpis/hecs_control.h': 'ba0d0a949fde3a1ddef8e88036f3dfd5a6f8204da94453c4a6c6833b2eec17ca', 'source/native/H_ECS/include/elpis/hecs_funnel.h': '3625800f13997a45465bc46da4eb307adc8b94e6781ffc82024a4422ee3f28a7', 'source/native/H_ECS/include/elpis/hecs_identify.h': '654bcc46f5e5d29a2dfa532087be29c122567942cf3367efe4be42b1d647fc97', 'source/native/H_ECS/include/elpis/hecs_prospect.h': '603c02c56f2ac904eec794cc81cf6701acf3db3237aaefba1a475eed14a5d530', 'source/native/H_ECS/include/elpis/hecs_publish.h': 'ee648e475d6b945c7192a22a11f242671ab13b62ed2cdfef10ee25e3d251bf29', 'source/native/H_ECS/include/elpis/hecs_temporal.h': 'a2143392f8260b0d864c80500b53d88e92fc88b2449c0693f5e200849dfd3284', 'source/native/H_ECS/include/elpis/hecs_typed_admission.h': '0ca770099621e23ecbe57aa90de0fd93b4df4e16121d938754b213ec0534f85e', 'source/native/H_ECS/src/hecs.c': '6b67d6f104c229eb6ae4d5ad6f0b9b37d147a635108c4b5de435a647960a5e39', 'source/native/H_ECS/src/hecs_admission.c': '20c2fdf371fac59bcf58504dc2dc0046a02d39ea04225ac103e41bbd140e870d', 'source/native/H_ECS/src/hecs_bound.c': 'd305475a16e525b5e71be59064df2a8b281815f41edc63edeb90921d4eca57de', 'source/native/H_ECS/src/hecs_control.c': '017fdea283d82f518426ac83c9498ab9b48bdd46d8350f4f43f93b35b3ff3fe6', 'source/native/H_ECS/src/hecs_funnel.c': '5158d0b00a33b8db28e49db9ad150f46c59ced9c171cdee022f226184264bdfb', 'source/native/H_ECS/src/hecs_identify.c': 'a116935983c28b5eb43e4a7254e0fbb83c50ab548e0352849e1417efc5cbe094', 'source/native/H_ECS/src/hecs_prospect.c': 'bf9189d9976a9260b837c45eed05f33f6a3204911e752379c2256e23f02ba024', 'source/native/H_ECS/src/hecs_publish.c': '398b75c95a116154c548bc2d83375c5906c76df097f12f6d5116a09bc575dff2', 'source/native/H_ECS/src/hecs_temporal.c': '527568d3f1d7589a9bfd21a300302ece28b3e51a69425c118077e3fb9baeac4a', 'source/native/H_ECS/src/hecs_typed_admission.c': '3855cb1fa7f7c71dbb8ba49fe264b8b36e4f4c012fc1f6b0713164ea51d11568', 'source/native/H_ECS/tests/admission_qual.c': '3acd479479105690095c7e5045251ffb50a8f1b6a237fbc9e3c92bd7efdfaf6f', 'source/native/H_ECS/tests/bound_qual.c': 'e0c6c9947f65cdfb10419ea2d5586a1871bd13959a95093a4b1f1c6e6fcef77b', 'source/native/H_ECS/tests/composition_qual.c': '9ddbab3141b716ca3e31676cfe26b051682e2d8ff1236adc21bdea1c98a1acdc', 'source/native/H_ECS/tests/controlled_reference.c': '3797a185589dc92dafa2d702cd5baafb0d5f32fec2f9a7fa707ca9ddb9846a34', 'source/native/H_ECS/tests/funnel_qual.c': '0506dc5aae57f27ac65b41c17d11d3758040a7c14784cd0491b8b6f1c750f49c', 'source/native/H_ECS/tests/planner_qual.c': 'ee2be8acceb4d57847341829bbf53f0ccf325f7b77aefd937b704ce95bef9536', 'source/native/H_ECS/tests/prospect_qual.c': '83e42e64f8e6400386581cc3bf14dbde3647c3bfdb8980505c66ca3ba8418765', 'source/native/H_ECS/tests/temporal_qual.c': 'd6ed6d33d0db959ef97a73da1804eb8219f6c33c3d36cf364a66783a4db7c5bc', 'source/native/H_ECS/tests/typed_admission_qual.c': '81d5ff22c7705143debfa0c18951440790f28bf0408c1cf9e2e7a3500b0fe463', 'source/native/nanoGPT/README.md': 'a4cfd100c403dccb0a325634fdd36f724d64618a067f125bd45e3e0d180f2061', 'source/native/nanoGPT/build.sh': 'ddc1379d2ecc7be98b90d8480b0de8d10a870b3d4ebd28be777c0a04d83767c6', 'source/native/nanoGPT/include/elpis/nanogpt.h': 'eb6d07468045142ad6d01479880f7dd1f5a36e2f6e04072555436eef35726b4e', 'source/native/nanoGPT/include/elpis/nanogpt_native.h': '507ec764adaf7433d4774f221de7b3766fb1afb45796b45750c38bab812a1738', 'source/native/nanoGPT/src/nanogpt.c': '21e070870244bb15a53668241a2b2b5c1f115c1dfa9dc4128d4b717a290c68a7', 'source/native/nanoGPT/src/nanogpt_native.c': '6736e67a38ffa1e133a606faa610f5d74a6b027aecdc08d0608fc03da4dc5c2a', 'source/native/nanoGPT/tests/nanogpt_qual.c': '8b486b3962347905939a3d55e33252b6c643cdd7528e0a37cbfdb652abc3ebe4'}
 
 if __name__=='__main__':
  validate(pathlib.Path(sys.argv[1]));print('SUCCESSOR_BOUNDARY=PASS')

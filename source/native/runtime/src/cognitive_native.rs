@@ -1078,6 +1078,51 @@ extern "C" {
         token_out:*mut u64,
         stats_out:*mut TransportStats
     )->i32;
+
+    fn ct_furyan_prepare_single(
+        r:*mut c_void,
+        port:u32,
+        out:*mut FuryanOwnerCertificate
+    )->i32;
+
+    fn ct_furyan_validate(
+        r:*mut c_void,
+        proposal:*const FuryanOwnerCertificate
+    )->i32;
+
+    fn ct_furyan_begin_single_arc(
+        r:*mut c_void,
+        proposal:*const FuryanOwnerCertificate,
+        codes:*const u32,
+        count:u32,
+        arc:u32,
+        seed:u32,
+        limits:Limits,
+        mode:u32,
+        expected_op:u32,
+        keys:*const Key,
+        locators:*const Locator,
+        initial_sheet:u32,
+        token_out:*mut u64,
+        stats_out:*mut TransportStats
+    )->i32;
+
+
+    fn ct_furyan_resolve_single(
+        r:*mut ::core::ffi::c_void,
+        port:u32,
+        fuel:u64,
+        out:*mut FuryanOwnerCertificate
+    )->i32;
+
+
+    fn ct_furyan_resolve_arc(
+        r:*mut ::core::ffi::c_void,
+        arc:u32,
+        fuel:u64,
+        out:*mut FuryanOwnerCertificate
+    )->i32;
+
     fn gm_owner_begin_ordered_word(
         r:*mut c_void,
         authority:*const GovernorObservation,
@@ -13256,6 +13301,2085 @@ mod r1d_transport_qual {
         println!("FAULT_TRAJECTORY_QUAL=PASS");
     }
 
+
+
+
+    #[test]
+    fn furyan_effectful_anchor_arc(){
+
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[113;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let id=source(&mut core);
+
+        core.cognitive_attach(16,16,32).unwrap();
+
+        let a=core.cognitive_vertex(0).unwrap();
+        let b=core.cognitive_vertex(12).unwrap();
+
+        let codes=[a,b];
+        let arcs=[0];
+
+        let mut x=[0.0f64;160];
+        let y=[0.0f64;96];
+
+        for j in 0..32{
+            x[j*5+4]=1.0;
+        }
+
+        let digest=support_digest(&x,&y).unwrap();
+
+        let mut records=[
+            Record{
+                key:Key{
+                    source:id,
+                    relation:[43;32],
+                    scope:[42;32]
+                },
+                source_version:1,
+                target:digest,
+                provenance:digest,
+                id:[0;32]
+            };
+            2
+        ];
+
+        records[1].key.relation=[44;32];
+
+        for i in 0..2{
+            records[i].id=
+                record_id(&records[i]).unwrap();
+        }
+
+        let keys=[
+            records[0].key,
+            records[1].key
+        ];
+
+        core.cognitive_turn_start(
+            &read_budget()).unwrap();
+
+        core.cognitive_begin().unwrap();
+
+        core.cognitive_enroll(
+            a,&[0.125,0.25,0.5],
+            &[0.0;120],&records[0]
+        ).unwrap();
+
+        core.cognitive_enroll(
+            b,&[0.75,0.625,0.375],
+            &[0.0;120],&records[1]
+        ).unwrap();
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        let a0=image(&mut core,a);
+        let b0=image(&mut core,b);
+
+        let limits=Limits{
+            max_active:2,
+            max_rounds:4,
+            max_visits:16
+        };
+
+        let bind=|core:&mut Core|{
+
+            let coordinate=
+                core.cognitive_coordinate().unwrap();
+
+            let locators=[
+                core.cognitive_resident_locator(
+                    &coordinate,a
+                ).unwrap(),
+
+                core.cognitive_resident_locator(
+                    &coordinate,b
+                ).unwrap()
+            ];
+
+            for i in 0..2{
+
+                let local=PhysicalWord::new(
+                    codes[i],0,&[]
+                ).unwrap();
+
+                core.cognitive_observe_word(
+                    &coordinate,
+                    &locators[i],
+                    &keys[i],
+                    local
+                ).unwrap();
+            }
+
+            let word=PhysicalWord::new(
+                a,0,&arcs
+            ).unwrap();
+
+            let observation=
+                core.cognitive_observe_word(
+                    &coordinate,
+                    &locators[1],
+                    &keys[1],
+                    word
+                ).unwrap();
+
+            assert_eq!(observation.endpoint.code,b);
+
+            (locators,observation.transformation.id())
+        };
+
+        let stage=|
+            core:&mut Core,
+            certificate:&FuryanOwnerCertificate,
+            locators:&[Locator;2],
+            op:u32,
+            arc:u32
+        |->NativeResult<TransportStats>{
+
+            core.cognitive_furyan_stage_single(
+                certificate,
+                &codes,
+                arc,
+                a,
+                limits,
+                0,
+                op,
+                &keys,
+                locators,
+                0
+            )
+        };
+
+        // Abort counterfactual.
+
+        core.cognitive_turn_start(
+            &read_budget()).unwrap();
+
+        let (locators,op)=bind(&mut core);
+
+        let certificate=
+            core.cognitive_furyan_prepare(0)
+                .unwrap();
+
+        let before=
+            core.cognitive_coordinate().unwrap();
+
+        assert!(
+            stage(
+                &mut core,&certificate,
+                &locators,op,arcs[0]^1
+            ).is_err()
+        );
+
+        assert_eq!(
+            core.cognitive_governor_observe()
+                .unwrap().transaction,
+            0
+        );
+
+        assert!(
+            core.cognitive_coordinate().unwrap()
+                ==before
+        );
+
+        let stats=stage(
+            &mut core,&certificate,
+            &locators,op,arcs[0]
+        ).expect("Furyan certified positive stage");
+
+        assert_eq!(stats.visits,1);
+        assert_eq!(stats.rounds,1);
+        assert_eq!(stats.arcs,1);
+        assert_eq!(stats.enrolled,2);
+
+        assert_ne!(
+            core.cognitive_governor_observe()
+                .unwrap().transaction,
+            0
+        );
+
+        assert!(
+            core.cognitive_coordinate().unwrap()
+                ==before
+        );
+
+        assert!(
+            stage(
+                &mut core,&certificate,
+                &locators,op,arcs[0]
+            ).is_err()
+        );
+
+        core.cognitive_abort().unwrap();
+
+        assert!(
+            core.cognitive_coordinate().unwrap()
+                ==before
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        assert_eq!(image(&mut core,a),a0);
+        assert_eq!(image(&mut core,b),b0);
+
+        println!("FURYAN_EFFECTFUL_ABORT=PASS");
+        println!("FURYAN_REVERSE_ARC_REFUSAL=PASS");
+        println!("FURYAN_DUPLICATE_STAGE_REFUSAL=PASS");
+
+        // Fresh proposal and authoritative publication.
+
+        core.cognitive_turn_start(
+            &read_budget()).unwrap();
+
+        let (locators,op)=bind(&mut core);
+
+        let certificate=
+            core.cognitive_furyan_prepare(0)
+                .unwrap();
+
+        let before=
+            core.cognitive_coordinate().unwrap();
+
+        let stats=stage(
+            &mut core,&certificate,
+            &locators,op,arcs[0]
+        ).expect("Furyan certified commit stage");
+
+        assert_eq!(stats.visits,1);
+        assert_eq!(stats.arcs,1);
+
+        core.cognitive_commit().unwrap();
+
+        let after=
+            core.cognitive_coordinate().unwrap();
+
+        assert!(after!=before);
+
+        assert_eq!(
+            core.cognitive_governor_observe()
+                .unwrap().transaction,
+            0
+        );
+
+        assert!(
+            core.cognitive_furyan_validate(
+                &certificate
+            ).is_err()
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        let a1=image(&mut core,a);
+        let b1=image(&mut core,b);
+
+        assert_eq!(a1,a0);
+        assert_ne!(b1,b0);
+
+        core.close();
+
+        println!("FURYAN_EFFECTFUL_COMMIT=PASS");
+        println!("FURYAN_SOURCE_CONSERVATION=PASS");
+        println!("FURYAN_DESTINATION_MUTATION=PASS");
+        println!("FURYAN_POST_COMMIT_STALE_REFUSAL=PASS");
+        println!("FURYAN_EFFECTFUL_ANCHOR_ARC=PASS");
+    }
+
+    #[test]
+    fn furyan_resolved_anchor_arc(){
+
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[113;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let id=source(&mut core);
+
+        core.cognitive_attach(16,16,32).unwrap();
+
+        let a=core.cognitive_vertex(0).unwrap();
+        let b=core.cognitive_vertex(12).unwrap();
+
+        let codes=[a,b];
+        let arcs=[0];
+
+        let mut x=[0.0f64;160];
+        let y=[0.0f64;96];
+
+        for j in 0..32{
+            x[j*5+4]=1.0;
+        }
+
+        let digest=support_digest(&x,&y).unwrap();
+
+        let mut records=[
+            Record{
+                key:Key{
+                    source:id,
+                    relation:[43;32],
+                    scope:[42;32]
+                },
+                source_version:1,
+                target:digest,
+                provenance:digest,
+                id:[0;32]
+            };
+            2
+        ];
+
+        records[1].key.relation=[44;32];
+
+        for i in 0..2{
+            records[i].id=
+                record_id(&records[i]).unwrap();
+        }
+
+        let keys=[
+            records[0].key,
+            records[1].key
+        ];
+
+        core.cognitive_turn_start(
+            &read_budget()).unwrap();
+
+        core.cognitive_begin().unwrap();
+
+        core.cognitive_enroll(
+            a,&[0.125,0.25,0.5],
+            &[0.0;120],&records[0]
+        ).unwrap();
+
+        core.cognitive_enroll(
+            b,&[0.75,0.625,0.375],
+            &[0.0;120],&records[1]
+        ).unwrap();
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        let a0=image(&mut core,a);
+        let b0=image(&mut core,b);
+
+        let limits=Limits{
+            max_active:2,
+            max_rounds:4,
+            max_visits:16
+        };
+
+        let bind=|core:&mut Core|{
+
+            let coordinate=
+                core.cognitive_coordinate().unwrap();
+
+            let locators=[
+                core.cognitive_resident_locator(
+                    &coordinate,a
+                ).unwrap(),
+
+                core.cognitive_resident_locator(
+                    &coordinate,b
+                ).unwrap()
+            ];
+
+            for i in 0..2{
+
+                let local=PhysicalWord::new(
+                    codes[i],0,&[]
+                ).unwrap();
+
+                core.cognitive_observe_word(
+                    &coordinate,
+                    &locators[i],
+                    &keys[i],
+                    local
+                ).unwrap();
+            }
+
+            let word=PhysicalWord::new(
+                a,0,&arcs
+            ).unwrap();
+
+            let observation=
+                core.cognitive_observe_word(
+                    &coordinate,
+                    &locators[1],
+                    &keys[1],
+                    word
+                ).unwrap();
+
+            assert_eq!(observation.endpoint.code,b);
+
+            (locators,observation.transformation.id())
+        };
+
+        let stage=|
+            core:&mut Core,
+            certificate:&FuryanOwnerCertificate,
+            locators:&[Locator;2],
+            op:u32,
+            arc:u32
+        |->NativeResult<TransportStats>{
+
+            core.cognitive_furyan_stage_single(
+                certificate,
+                &codes,
+                arc,
+                a,
+                limits,
+                0,
+                op,
+                &keys,
+                locators,
+                0
+            )
+        };
+
+        // Abort counterfactual.
+
+        core.cognitive_turn_start(
+            &read_budget()).unwrap();
+
+        let (locators,op)=bind(&mut core);
+
+
+        let unchanged=
+            core.cognitive_coordinate().unwrap();
+
+        assert!(
+            core.cognitive_furyan_resolve_single(
+                0,0
+            ).is_err()
+        );
+
+        assert!(
+            core.cognitive_furyan_resolve_single(
+                0,u64::MAX
+            ).is_err()
+        );
+
+        assert!(
+            core.cognitive_furyan_resolve_single(
+                60,32
+            ).is_err()
+        );
+
+        assert!(
+            core.cognitive_coordinate().unwrap()
+                ==unchanged
+        );
+
+        assert_eq!(
+            core.cognitive_governor_observe()
+                .unwrap().transaction,
+            0
+        );
+
+        println!("FURYAN_OWNER_FUEL_REFUSAL=PASS");
+        println!("FURYAN_OWNER_INVALID_PORT=PASS");
+        println!("FURYAN_OWNER_REFUSAL_CONSERVATION=PASS");
+
+        let certificate=
+            core.cognitive_furyan_resolve_single(0,32)
+                .unwrap();
+
+        let before=
+            core.cognitive_coordinate().unwrap();
+
+        assert!(
+            stage(
+                &mut core,&certificate,
+                &locators,op,arcs[0]^1
+            ).is_err()
+        );
+
+        assert_eq!(
+            core.cognitive_governor_observe()
+                .unwrap().transaction,
+            0
+        );
+
+        assert!(
+            core.cognitive_coordinate().unwrap()
+                ==before
+        );
+
+        let stats=stage(
+            &mut core,&certificate,
+            &locators,op,arcs[0]
+        ).expect("Furyan certified positive stage");
+
+        assert_eq!(stats.visits,1);
+        assert_eq!(stats.rounds,1);
+        assert_eq!(stats.arcs,1);
+        assert_eq!(stats.enrolled,2);
+
+        assert_ne!(
+            core.cognitive_governor_observe()
+                .unwrap().transaction,
+            0
+        );
+
+        assert!(
+            core.cognitive_coordinate().unwrap()
+                ==before
+        );
+
+        assert!(
+            stage(
+                &mut core,&certificate,
+                &locators,op,arcs[0]
+            ).is_err()
+        );
+
+        core.cognitive_abort().unwrap();
+
+        assert!(
+            core.cognitive_coordinate().unwrap()
+                ==before
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        assert_eq!(image(&mut core,a),a0);
+        assert_eq!(image(&mut core,b),b0);
+
+        println!("FURYAN_RESOLVED_EFFECTFUL_ABORT=PASS");
+        println!("FURYAN_RESOLVED_REVERSE_ARC_REFUSAL=PASS");
+        println!("FURYAN_RESOLVED_DUPLICATE_STAGE_REFUSAL=PASS");
+
+        // Fresh proposal and authoritative publication.
+
+        core.cognitive_turn_start(
+            &read_budget()).unwrap();
+
+        let (locators,op)=bind(&mut core);
+
+        let certificate=
+            core.cognitive_furyan_resolve_single(0,32)
+                .unwrap();
+
+        let before=
+            core.cognitive_coordinate().unwrap();
+
+        let stats=stage(
+            &mut core,&certificate,
+            &locators,op,arcs[0]
+        ).expect("Furyan certified commit stage");
+
+        assert_eq!(stats.visits,1);
+        assert_eq!(stats.arcs,1);
+
+        core.cognitive_commit().unwrap();
+
+        let after=
+            core.cognitive_coordinate().unwrap();
+
+        assert!(after!=before);
+
+        assert_eq!(
+            core.cognitive_governor_observe()
+                .unwrap().transaction,
+            0
+        );
+
+        assert!(
+            core.cognitive_furyan_validate(
+                &certificate
+            ).is_err()
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        let a1=image(&mut core,a);
+        let b1=image(&mut core,b);
+
+        assert_eq!(a1,a0);
+        assert_ne!(b1,b0);
+
+        core.close();
+
+        println!("FURYAN_RESOLVED_EFFECTFUL_COMMIT=PASS");
+        println!("FURYAN_RESOLVED_SOURCE_CONSERVATION=PASS");
+        println!("FURYAN_RESOLVED_DESTINATION_MUTATION=PASS");
+        println!("FURYAN_RESOLVED_POST_COMMIT_STALE_REFUSAL=PASS");
+        println!("FURYAN_RESOLVED_EFFECTFUL_ANCHOR_ARC=PASS");
+    }
+
+
+    #[test]
+    fn furyan_governor_directional_execution(){
+
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[116;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let id=source(&mut core);
+
+        core.cognitive_attach(16,16,32).unwrap();
+
+        let a=core.cognitive_vertex(0).unwrap();
+        let b=core.cognitive_vertex(12).unwrap();
+
+
+        let mut x=[0.0f64;160];
+        let y=[0.0f64;96];
+
+        for j in 0..32{
+            x[j*5+4]=1.0;
+        }
+
+        let digest=support_digest(&x,&y).unwrap();
+
+        let mut records=[
+            Record{
+                key:Key{
+                    source:id,
+                    relation:[43;32],
+                    scope:[42;32]
+                },
+                source_version:1,
+                target:digest,
+                provenance:digest,
+                id:[0;32]
+            };
+            2
+        ];
+
+        records[1].key.relation=[44;32];
+
+        for i in 0..2{
+            records[i].id=
+                record_id(&records[i]).unwrap();
+        }
+
+        let keys=[
+            records[0].key,
+            records[1].key
+        ];
+
+        core.cognitive_turn_start(
+            &read_budget()).unwrap();
+
+        core.cognitive_begin().unwrap();
+
+        core.cognitive_enroll(
+            a,&[0.125,0.25,0.5],
+            &[0.0;120],&records[0]
+        ).unwrap();
+
+        core.cognitive_enroll(
+            b,&[0.75,0.625,0.375],
+            &[0.0;120],&records[1]
+        ).unwrap();
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        let a0=image(&mut core,a);
+        let b0=image(&mut core,b);
+
+        let limits=Limits{
+            max_active:2,
+            max_rounds:4,
+            max_visits:16
+        };
+
+
+        let objective=NativeGovernorObjective::new(
+            NativeGovernorGoal::SelectAdjacent,a,1
+        );
+
+        let dispatch=|core:&mut Core,fuel:u64|{
+            core.cognitive_governor_dispatch_furyan(
+                objective,
+                &keys,
+                limits,
+                OrderedNumericalMode::Identity,
+                1,1,fuel
+            )
+        };
+
+        // First establish the actual selected physical arc.
+        // The objective does not prescribe that arc.
+
+        core.cognitive_turn_start(
+            &read_budget()).unwrap();
+
+        let before=core.cognitive_coordinate().unwrap();
+
+        let selected=core.cognitive_governor_construct(
+            &before,&objective,Some(&keys[1])
+        ).unwrap();
+
+        assert!(selected.selected());
+        assert_eq!(selected.arcs(),&[0u32]);
+        assert!(selected.committed_row().is_some());
+
+        println!("FURYAN_GOVERNOR_OUTWARD_SELECTION=PASS");
+
+        // Refusal must not stage or publish an operation.
+
+        assert!(dispatch(&mut core,1).is_err());
+
+        assert_eq!(
+            core.cognitive_governor_observe()
+                .unwrap().transaction,
+            0
+        );
+
+        assert!(
+            core.cognitive_coordinate().unwrap()
+                ==before
+        );
+
+        println!("FURYAN_GOVERNOR_FUEL_REFUSAL=PASS");
+
+        // Reverse direction is not a Furyan port.
+
+        let reverse=NativeGovernorObjective::new(
+            NativeGovernorGoal::SelectAdjacent,b,1
+        );
+
+        let reversed_keys=[keys[1],keys[0]];
+
+        let selected_reverse=
+            core.cognitive_governor_construct(
+                &before,&reverse,Some(&keys[0])
+            ).unwrap();
+
+        assert!(selected_reverse.selected());
+        assert_eq!(selected_reverse.arcs(),&[1u32]);
+
+        assert!(
+            core.cognitive_governor_dispatch_furyan(
+                reverse,
+                &reversed_keys,
+                limits,
+                OrderedNumericalMode::Identity,
+                1,1,32
+            ).is_err()
+        );
+
+        assert_eq!(
+            core.cognitive_governor_observe()
+                .unwrap().transaction,
+            0
+        );
+
+        assert!(
+            core.cognitive_coordinate().unwrap()
+                ==before
+        );
+
+        println!("FURYAN_GOVERNOR_REVERSE_REFUSAL=PASS");
+
+        // Positive governor-selected execution.
+
+        let stats=dispatch(&mut core,32)
+            .expect("governor-selected Furyan stage");
+
+        assert_eq!(stats.visits,1);
+        assert_eq!(stats.rounds,1);
+        assert_eq!(stats.arcs,1);
+        assert_eq!(stats.enrolled,2);
+
+        assert_ne!(
+            core.cognitive_governor_observe()
+                .unwrap().transaction,
+            0
+        );
+
+        assert!(
+            core.cognitive_coordinate().unwrap()
+                ==before
+        );
+
+        assert!(dispatch(&mut core,32).is_err());
+
+        core.cognitive_abort().unwrap();
+
+        assert!(
+            core.cognitive_coordinate().unwrap()
+                ==before
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        assert_eq!(image(&mut core,a),a0);
+        assert_eq!(image(&mut core,b),b0);
+
+        println!("FURYAN_GOVERNOR_EFFECTFUL_ABORT=PASS");
+        println!("FURYAN_GOVERNOR_DUPLICATE_REFUSAL=PASS");
+
+        // Fresh owner turn, fresh selection and commit.
+
+        core.cognitive_turn_start(
+            &read_budget()).unwrap();
+
+        let before=core.cognitive_coordinate().unwrap();
+
+        let started=std::time::Instant::now();
+
+        let stats=dispatch(&mut core,32)
+            .expect("governor-selected Furyan commit stage");
+
+        let stage_ns=started.elapsed().as_nanos();
+
+        assert_eq!(stats.arcs,1);
+        assert_eq!(stats.visits,1);
+
+        core.cognitive_commit().unwrap();
+
+        assert!(
+            core.cognitive_coordinate().unwrap()
+                !=before
+        );
+
+        core.cognitive_turn_end().unwrap();
+
+        assert_eq!(image(&mut core,a),a0);
+        assert_ne!(image(&mut core,b),b0);
+
+        core.close();
+
+        println!("FURYAN_GOVERNOR_EFFECTFUL_COMMIT=PASS");
+        println!("FURYAN_GOVERNOR_SOURCE_CONSERVATION=PASS");
+        println!("FURYAN_GOVERNOR_DESTINATION_MUTATION=PASS");
+        println!("FURYAN_GOVERNOR_STAGE_SAMPLE_NS={}",stage_ns);
+        println!("FURYAN_GOVERNOR_END_TO_END=PASS");
+    }
+
+    #[test]
+    fn furyan_integrated_latency(){
+
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[117;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let id=source(&mut core);
+
+        core.cognitive_attach(16,16,32).unwrap();
+
+        let a=core.cognitive_vertex(0).unwrap();
+        let b=core.cognitive_vertex(12).unwrap();
+
+
+        let mut x=[0.0f64;160];
+        let y=[0.0f64;96];
+
+        for j in 0..32{
+            x[j*5+4]=1.0;
+        }
+
+        let digest=support_digest(&x,&y).unwrap();
+
+        let mut records=[
+            Record{
+                key:Key{
+                    source:id,
+                    relation:[43;32],
+                    scope:[42;32]
+                },
+                source_version:1,
+                target:digest,
+                provenance:digest,
+                id:[0;32]
+            };
+            2
+        ];
+
+        records[1].key.relation=[44;32];
+
+        for i in 0..2{
+            records[i].id=
+                record_id(&records[i]).unwrap();
+        }
+
+        let keys=[
+            records[0].key,
+            records[1].key
+        ];
+
+        core.cognitive_turn_start(
+            &read_budget()).unwrap();
+
+        core.cognitive_begin().unwrap();
+
+        core.cognitive_enroll(
+            a,&[0.125,0.25,0.5],
+            &[0.0;120],&records[0]
+        ).unwrap();
+
+        core.cognitive_enroll(
+            b,&[0.75,0.625,0.375],
+            &[0.0;120],&records[1]
+        ).unwrap();
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        let a0=image(&mut core,a);
+        let b0=image(&mut core,b);
+
+        let limits=Limits{
+            max_active:2,
+            max_rounds:4,
+            max_visits:16
+        };
+
+
+        let objective=NativeGovernorObjective::new(
+            NativeGovernorGoal::SelectAdjacent,a,1
+        );
+
+        let dispatch=|core:&mut Core,fuel:u64|{
+            core.cognitive_governor_dispatch_furyan(
+                objective,
+                &keys,
+                limits,
+                OrderedNumericalMode::Identity,
+                1,1,fuel
+            )
+        };
+
+
+        const WARMUP:usize=256;
+        const SAMPLES:usize=10000;
+
+        // Allocate measurement storage before execution.
+        // No sample-dependent capacity growth.
+
+        let mut stage=vec![0u64;SAMPLES];
+        let mut abort=vec![0u64;SAMPLES];
+        let mut lifecycle=vec![0u64;SAMPLES];
+
+        let budget=read_budget();
+
+        let coordinate=
+            core.cognitive_coordinate().unwrap();
+
+        let mut expected_usage=None;
+
+        for i in 0..WARMUP+SAMPLES{
+
+            let begin=std::time::Instant::now();
+
+            core.cognitive_turn_start(
+                &budget
+            ).unwrap();
+
+            let t=std::time::Instant::now();
+
+            let stats=dispatch(
+                &mut core,32
+            ).unwrap();
+
+            let stage_ns=t.elapsed().as_nanos() as u64;
+
+            let t=std::time::Instant::now();
+
+            core.cognitive_abort().unwrap();
+
+            let abort_ns=t.elapsed().as_nanos() as u64;
+
+            let usage=
+                core.cognitive_usage().unwrap().0;
+
+            core.cognitive_turn_end().unwrap();
+
+            let total_ns=
+                begin.elapsed().as_nanos() as u64;
+
+            assert_eq!(stats.arcs,1);
+            assert_eq!(stats.visits,1);
+            assert_eq!(stats.enrolled,2);
+
+            assert!(
+                core.cognitive_coordinate().unwrap()
+                    ==coordinate
+            );
+
+            match expected_usage{
+                Some(expected)=>{
+                    assert_eq!(usage,expected);
+                },
+                None=>{
+                    expected_usage=Some(usage);
+                }
+            }
+
+            if i>=WARMUP{
+                let j=i-WARMUP;
+                stage[j]=stage_ns;
+                abort[j]=abort_ns;
+                lifecycle[j]=total_ns;
+            }
+        }
+
+        assert_eq!(image(&mut core,a),a0);
+        assert_eq!(image(&mut core,b),b0);
+
+        core.close();
+
+        fn report(name:&str,values:&mut [u64]){
+
+            values.sort_unstable();
+
+            let n=values.len();
+
+            let percentile=|p:usize|{
+                values[(n*p+99)/100-1]
+            };
+
+            let sum:u128=values.iter()
+                .map(|&v|v as u128)
+                .sum();
+
+            println!("{}_P50_NS={}",name,percentile(50));
+            println!("{}_P95_NS={}",name,percentile(95));
+            println!("{}_P99_NS={}",name,percentile(99));
+            println!("{}_MAX_NS={}",name,values[n-1]);
+            println!("{}_MEAN_NS={}",name,sum/n as u128);
+        }
+
+        report("STAGE",&mut stage);
+        report("ABORT",&mut abort);
+        report("LIFECYCLE",&mut lifecycle);
+
+        println!("SAMPLES={}",SAMPLES);
+        println!("WARMUP={}",WARMUP);
+        println!("SAMPLE_STORAGE_BYTES={}",SAMPLES*3*8);
+
+        println!(
+            "TURN_LEDGER_USAGE={:?}",
+            expected_usage.unwrap()
+        );
+
+        println!("LEDGER_REPEATABILITY=PASS");
+        println!("COMMITTED_COORDINATE_CONSERVATION=PASS");
+        println!("RESIDENT_IMAGE_CONSERVATION=PASS");
+
+        println!(
+            "STAGE_SUB_50US_P50={}",
+            if stage[SAMPLES/2-1]<50000{
+                "PASS"
+            }else{
+                "HOLD"
+            }
+        );
+
+        println!(
+            "STAGE_SUB_100US_P99={}",
+            if stage[SAMPLES*99/100-1]<100000{
+                "PASS"
+            }else{
+                "HOLD"
+            }
+        );
+
+        println!(
+            "LIFECYCLE_SUB_1MS_P99={}",
+            if lifecycle[SAMPLES*99/100-1]<1000000{
+                "PASS"
+            }else{
+                "HOLD"
+            }
+        );
+
+        println!("FURYAN_INTEGRATED_LATENCY=MEASURED");
+    }
+
+    #[test]
+    fn furyan_authoritative_commit_latency(){
+
+        let mut core=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[118;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        core.open().unwrap();
+
+        let id=source(&mut core);
+
+        core.cognitive_attach(16,16,32).unwrap();
+
+        let a=core.cognitive_vertex(0).unwrap();
+        let b=core.cognitive_vertex(12).unwrap();
+
+
+        let mut x=[0.0f64;160];
+        let y=[0.0f64;96];
+
+        for j in 0..32{
+            x[j*5+4]=1.0;
+        }
+
+        let digest=support_digest(&x,&y).unwrap();
+
+        let mut records=[
+            Record{
+                key:Key{
+                    source:id,
+                    relation:[43;32],
+                    scope:[42;32]
+                },
+                source_version:1,
+                target:digest,
+                provenance:digest,
+                id:[0;32]
+            };
+            2
+        ];
+
+        records[1].key.relation=[44;32];
+
+        for i in 0..2{
+            records[i].id=
+                record_id(&records[i]).unwrap();
+        }
+
+        let keys=[
+            records[0].key,
+            records[1].key
+        ];
+
+        core.cognitive_turn_start(
+            &read_budget()).unwrap();
+
+        core.cognitive_begin().unwrap();
+
+        core.cognitive_enroll(
+            a,&[0.125,0.25,0.5],
+            &[0.0;120],&records[0]
+        ).unwrap();
+
+        core.cognitive_enroll(
+            b,&[0.75,0.625,0.375],
+            &[0.0;120],&records[1]
+        ).unwrap();
+
+        core.cognitive_commit().unwrap();
+        core.cognitive_turn_end().unwrap();
+
+        let a0=image(&mut core,a);
+        let b0=image(&mut core,b);
+
+        let limits=Limits{
+            max_active:2,
+            max_rounds:4,
+            max_visits:16
+        };
+
+
+        let objective=NativeGovernorObjective::new(
+            NativeGovernorGoal::SelectAdjacent,a,1
+        );
+
+        let dispatch=|core:&mut Core,fuel:u64|{
+            core.cognitive_governor_dispatch_furyan(
+                objective,
+                &keys,
+                limits,
+                OrderedNumericalMode::Identity,
+                1,1,fuel
+            )
+        };
+
+
+        const WARMUP:usize=256;
+        const SAMPLES:usize=10000;
+
+        // Allocate measurement storage before execution.
+        // No sample-dependent capacity growth.
+
+        let mut stage=vec![0u64;SAMPLES];
+        let mut commit=vec![0u64;SAMPLES];
+        let mut lifecycle=vec![0u64;SAMPLES];
+
+        let budget=read_budget();
+
+        let mut coordinate=
+            core.cognitive_coordinate().unwrap();
+
+        let mut expected_usage=None;
+
+        for i in 0..WARMUP+SAMPLES{
+
+            let begin=std::time::Instant::now();
+
+            core.cognitive_turn_start(
+                &budget
+            ).unwrap();
+
+            let t=std::time::Instant::now();
+
+            let stats=dispatch(
+                &mut core,32
+            ).unwrap();
+
+            let stage_ns=t.elapsed().as_nanos() as u64;
+
+            let t=std::time::Instant::now();
+
+            core.cognitive_commit().unwrap();
+
+            let commit_ns=t.elapsed().as_nanos() as u64;
+
+            let usage=
+                core.cognitive_usage().unwrap().0;
+
+            core.cognitive_turn_end().unwrap();
+
+            let total_ns=
+                begin.elapsed().as_nanos() as u64;
+
+            assert_eq!(stats.arcs,1);
+            assert_eq!(stats.visits,1);
+            assert_eq!(stats.enrolled,2);
+
+            let next=
+                core.cognitive_coordinate().unwrap();
+
+            assert!(next!=coordinate);
+            coordinate=next;
+
+            assert_eq!(
+                core.cognitive_governor_observe()
+                    .unwrap().transaction,
+                0
+            );
+
+            match expected_usage{
+                Some(expected)=>{
+                    assert_eq!(usage,expected);
+                },
+                None=>{
+                    expected_usage=Some(usage);
+                }
+            }
+
+            if i>=WARMUP{
+                let j=i-WARMUP;
+                stage[j]=stage_ns;
+                commit[j]=commit_ns;
+                lifecycle[j]=total_ns;
+            }
+        }
+
+        assert_eq!(image(&mut core,a),a0);
+        assert_ne!(image(&mut core,b),b0);
+
+        core.close();
+
+        fn report(name:&str,values:&mut [u64]){
+
+            values.sort_unstable();
+
+            let n=values.len();
+
+            let percentile=|p:usize|{
+                values[(n*p+99)/100-1]
+            };
+
+            let sum:u128=values.iter()
+                .map(|&v|v as u128)
+                .sum();
+
+            println!("{}_P50_NS={}",name,percentile(50));
+            println!("{}_P95_NS={}",name,percentile(95));
+            println!("{}_P99_NS={}",name,percentile(99));
+            println!("{}_MAX_NS={}",name,values[n-1]);
+            println!("{}_MEAN_NS={}",name,sum/n as u128);
+        }
+
+        report("STAGE",&mut stage);
+        report("COMMIT",&mut commit);
+        report("LIFECYCLE",&mut lifecycle);
+
+        println!("SAMPLES={}",SAMPLES);
+        println!("WARMUP={}",WARMUP);
+        println!("SAMPLE_STORAGE_BYTES={}",SAMPLES*3*8);
+
+        println!(
+            "TURN_LEDGER_USAGE={:?}",
+            expected_usage.unwrap()
+        );
+
+        println!("LEDGER_REPEATABILITY=PASS");
+        println!("COMMITTED_COORDINATE_ADVANCEMENT=PASS");
+        println!("SOURCE_CONSERVATION_DESTINATION_MUTATION=PASS");
+
+        println!(
+            "STAGE_SUB_50US_P50={}",
+            if stage[SAMPLES/2-1]<50000{
+                "PASS"
+            }else{
+                "HOLD"
+            }
+        );
+
+        println!(
+            "STAGE_SUB_100US_P99={}",
+            if stage[SAMPLES*99/100-1]<100000{
+                "PASS"
+            }else{
+                "HOLD"
+            }
+        );
+
+        println!(
+            "LIFECYCLE_SUB_1MS_P99={}",
+            if lifecycle[SAMPLES*99/100-1]<1000000{
+                "PASS"
+            }else{
+                "HOLD"
+            }
+        );
+
+        println!("FURYAN_COMMIT_LATENCY=MEASURED");
+    }
+
+
+    #[test]
+    fn furyan_generic_owner_advisory(){
+
+        #[repr(C)]
+        struct Problem {
+            abi:u32,
+            operation_count:u32,
+            edge_count:u32,
+            tail_count:u32,
+            edges:[[u8;3];480],
+            tails:[[u8;3];480],
+        }
+
+        #[repr(C)]
+        struct Binding {
+            abi:u32,
+            operation_count:u32,
+            port_index:[u8;60],
+        }
+
+        unsafe extern "C" {
+            fn ct_furyan_resolve(
+                r:*mut ::core::ffi::c_void,
+                problem:*const Problem,
+                binding:*const Binding,
+                fuel:u64,
+                out:*mut FuryanOwnerCertificate
+            )->i32;
+        }
+
+        assert_eq!(std::mem::size_of::<Problem>(),2896);
+        assert_eq!(std::mem::size_of::<Binding>(),68);
+
+        let make=|nonce:u8|{
+            let mut c=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[nonce;32],
+                operator_label:[1;32],
+                runtime_label:[2;32]
+            }).unwrap();
+
+            c.open().unwrap();
+            let _id=source(&mut c);
+            c.cognitive_attach(16,16,32).unwrap();
+            c
+        };
+
+        let mut a=make(119);
+        let mut b=make(120);
+
+        let mut problem=Problem{
+            abi:1,
+            operation_count:3,
+            edge_count:2,
+            tail_count:1,
+            edges:[[0;3];480],
+            tails:[[0;3];480],
+        };
+
+        // Route 0 -> 1, memory 1 -> 2.
+        // One additional route tail after operation 2.
+
+        problem.edges[0]=[2,0,1];
+        problem.edges[1]=[3,1,2];
+        problem.tails[0]=[2,2,2];
+
+        let mut binding=Binding{
+            abi:1,
+            operation_count:3,
+            port_index:[0;60],
+        };
+
+        binding.port_index[..3]
+            .copy_from_slice(&[0,1,2]);
+
+        let resolve=|
+            c:&mut Core,
+            p:&Problem,
+            b:&Binding,
+            fuel:u64
+        |->NativeResult<FuryanOwnerCertificate>{
+            c.cognitive_call(|r,t|{
+                if t.is_some(){
+                    return Err(BUSY);
+                }
+                output(|o|unsafe{
+                    ct_furyan_resolve(r,p,b,fuel,o)
+                })
+            })
+        };
+
+        let delta=|
+            before:[u64;12],
+            after:[u64;12],
+            reads:u64,
+            visits:u64
+        |{
+            for i in 0..12{
+                assert_eq!(
+                    after[i]-before[i],
+                    match i{
+                        5=>reads,
+                        10=>visits,
+                        _=>0
+                    },
+                    "ledger dimension {}",i
+                );
+            }
+        };
+
+        a.cognitive_turn_start(&read_budget()).unwrap();
+        b.cognitive_turn_start(&read_budget()).unwrap();
+
+        let coordinate=a.cognitive_coordinate().unwrap();
+
+        let before=a.cognitive_usage().unwrap().0;
+
+        let cert=resolve(
+            &mut a,&problem,&binding,4096
+        ).expect("three-operation SAT");
+
+        delta(
+            before,a.cognitive_usage().unwrap().0,
+            1,4096
+        );
+
+        a.cognitive_furyan_validate(&cert).unwrap();
+
+        println!("GENERIC_THREE_OPERATION_SAT=PASS");
+
+        let before=b.cognitive_usage().unwrap().0;
+
+        assert!(
+            b.cognitive_furyan_validate(&cert).is_err()
+        );
+
+        delta(
+            before,b.cognitive_usage().unwrap().0,
+            0,0
+        );
+
+        println!("GENERIC_CROSS_OWNER_REFUSAL=PASS");
+
+        let before=a.cognitive_usage().unwrap().0;
+
+        assert!(matches!(
+            resolve(&mut a,&problem,&binding,1),
+            Err(308)
+        ));
+
+        delta(
+            before,a.cognitive_usage().unwrap().0,
+            1,1
+        );
+
+        println!("GENERIC_INDETERMINATE_ACCOUNTING=PASS");
+
+        let before=a.cognitive_usage().unwrap().0;
+
+        assert!(matches!(
+            resolve(&mut a,&problem,&binding,u64::MAX),
+            Err(308)
+        ));
+
+        delta(
+            before,a.cognitive_usage().unwrap().0,
+            0,0
+        );
+
+        println!("GENERIC_ATOMIC_FUEL_REFUSAL=PASS");
+
+        binding.port_index[2]=1;
+
+        let before=a.cognitive_usage().unwrap().0;
+
+        assert!(matches!(
+            resolve(&mut a,&problem,&binding,4096),
+            Err(300)
+        ));
+
+        delta(
+            before,a.cognitive_usage().unwrap().0,
+            0,0
+        );
+
+        binding.port_index[2]=2;
+
+        println!("GENERIC_DUPLICATE_PORT_REFUSAL=PASS");
+
+        // Add a precedence cycle: 0 -> 1 -> 2 -> 0.
+
+        problem.edge_count=3;
+        problem.edges[2]=[1,2,0];
+
+        let before=a.cognitive_usage().unwrap().0;
+
+        assert!(matches!(
+            resolve(&mut a,&problem,&binding,4096),
+            Err(306)
+        ));
+
+        delta(
+            before,a.cognitive_usage().unwrap().0,
+            1,4096
+        );
+
+        println!("GENERIC_UNSAT_ACCOUNTING=PASS");
+
+        assert!(
+            a.cognitive_coordinate().unwrap()
+                ==coordinate
+        );
+
+        assert_eq!(
+            a.cognitive_governor_observe()
+                .unwrap().transaction,
+            0
+        );
+
+        a.cognitive_turn_end().unwrap();
+        a.cognitive_turn_start(&read_budget()).unwrap();
+
+        let before=a.cognitive_usage().unwrap().0;
+
+        assert!(
+            a.cognitive_furyan_validate(&cert).is_err()
+        );
+
+        delta(
+            before,a.cognitive_usage().unwrap().0,
+            0,0
+        );
+
+        problem.edge_count=2;
+
+        let fresh=resolve(
+            &mut a,&problem,&binding,4096
+        ).unwrap();
+
+        a.cognitive_furyan_validate(&fresh).unwrap();
+
+        assert!(
+            a.cognitive_coordinate().unwrap()
+                ==coordinate
+        );
+
+        a.cognitive_turn_end().unwrap();
+        b.cognitive_turn_end().unwrap();
+
+        a.close();
+        b.close();
+
+        println!("GENERIC_STALE_TURN_REFUSAL=PASS");
+        println!("GENERIC_FRESH_TURN_RECOVERY=PASS");
+        println!("GENERIC_COORDINATE_CONSERVATION=PASS");
+        println!("GENERIC_MULTI_OPERATION_OWNER=PASS");
+    }
+
+    #[test]
+    fn furyan_owner_exact_accounting(){
+
+        let mut a=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[114;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        let mut b=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[115;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        a.open().unwrap();
+        b.open().unwrap();
+
+        let _source_a=source(&mut a);
+        let _source_b=source(&mut b);
+
+        a.cognitive_attach(16,16,32).unwrap();
+        b.cognitive_attach(16,16,32).unwrap();
+
+        let mut limit=read_budget();
+
+        // Existing owner ledger dimensions:
+        // TB_READS=5, TB_VISITS=10.
+        limit.0[5]=128;
+        limit.0[10]=1920;
+
+        a.cognitive_turn_start(&limit).unwrap();
+        b.cognitive_turn_start(&limit).unwrap();
+
+        let coordinate=
+            a.cognitive_coordinate().unwrap();
+
+
+        // Arc zero is the previously qualified
+        // canonical physical port zero.
+        let before_arc=a.cognitive_usage().unwrap().0;
+
+        let by_arc:FuryanOwnerCertificate=
+            a.cognitive_call(|r,_|{
+                output(|o|unsafe{
+                    ct_furyan_resolve_arc(r,0,32,o)
+                })
+            }).unwrap();
+
+        let after_arc=a.cognitive_usage().unwrap().0;
+
+        for i in 0..12{
+            assert_eq!(
+                after_arc[i]-before_arc[i],
+                match i{
+                    5=>2,
+                    10=>32,
+                    _=>0
+                }
+            );
+        }
+
+        a.cognitive_furyan_validate(&by_arc).unwrap();
+
+        let before_invalid=a.cognitive_usage().unwrap().0;
+
+        let invalid:NativeResult<FuryanOwnerCertificate>=
+            a.cognitive_call(|r,_|{
+                output(|o|unsafe{
+                    ct_furyan_resolve_arc(
+                        r,u32::MAX,32,o
+                    )
+                })
+            });
+
+        assert!(invalid.is_err());
+
+        let after_invalid=a.cognitive_usage().unwrap().0;
+
+        for i in 0..12{
+            assert_eq!(
+                after_invalid[i]-before_invalid[i],
+                if i==5{1}else{0}
+            );
+        }
+
+        a.cognitive_turn_end().unwrap();
+        a.cognitive_turn_start(&limit).unwrap();
+
+        println!("FURYAN_SELECTED_ARC_RESOLUTION=PASS");
+        println!("FURYAN_INVALID_ARC_REFUSAL=PASS");
+        println!("FURYAN_ARC_LOOKUP_ACCOUNTING=PASS");
+
+        let initial=a.cognitive_usage().unwrap().0;
+
+        let mut last=None;
+
+        for port in 0..60u32{
+
+            let before=a.cognitive_usage().unwrap().0;
+
+            let certificate=
+                a.cognitive_furyan_resolve_single(
+                    port,32
+                ).unwrap();
+
+            let after=a.cognitive_usage().unwrap().0;
+
+            for i in 0..12{
+                let expected=match i{
+                    5=>1,
+                    10=>32,
+                    _=>0
+                };
+
+                assert_eq!(
+                    after[i]-before[i],expected,
+                    "resolution ledger dimension {}",i
+                );
+            }
+
+            a.cognitive_furyan_validate(
+                &certificate
+            ).unwrap();
+
+            let validated=
+                a.cognitive_usage().unwrap().0;
+
+            for i in 0..12{
+                assert_eq!(
+                    validated[i]-after[i],
+                    if i==5{1}else{0},
+                    "validation ledger dimension {}",i
+                );
+            }
+
+            let other_before=
+                b.cognitive_usage().unwrap().0;
+
+            assert!(
+                b.cognitive_furyan_validate(
+                    &certificate
+                ).is_err()
+            );
+
+            assert_eq!(
+                b.cognitive_usage().unwrap().0,
+                other_before
+            );
+
+            last=Some(certificate);
+        }
+
+        let certificate=last.unwrap();
+
+        let exhausted=
+            a.cognitive_usage().unwrap().0;
+
+        for i in 0..12{
+            let expected=match i{
+                5=>120,
+                10=>1920,
+                _=>0
+            };
+
+            assert_eq!(
+                exhausted[i]-initial[i],expected
+            );
+        }
+
+        // All visit fuel consumed, but reads remain.
+        // Multidimensional refusal must be atomic.
+
+        assert!(
+            a.cognitive_furyan_resolve_single(
+                0,32
+            ).is_err()
+        );
+
+        assert_eq!(
+            a.cognitive_usage().unwrap().0,
+            exhausted
+        );
+
+        assert!(
+            a.cognitive_furyan_resolve_single(
+                0,0
+            ).is_err()
+        );
+
+        assert!(
+            a.cognitive_furyan_resolve_single(
+                60,32
+            ).is_err()
+        );
+
+        assert_eq!(
+            a.cognitive_usage().unwrap().0,
+            exhausted
+        );
+
+        assert!(
+            a.cognitive_coordinate().unwrap()
+                ==coordinate
+        );
+
+        assert_eq!(
+            a.cognitive_governor_observe()
+                .unwrap().transaction,
+            0
+        );
+
+        a.cognitive_turn_end().unwrap();
+
+        a.cognitive_turn_start(&limit).unwrap();
+
+        let fresh=a.cognitive_usage().unwrap().0;
+
+        assert!(
+            a.cognitive_furyan_validate(
+                &certificate
+            ).is_err()
+        );
+
+        assert_eq!(
+            a.cognitive_usage().unwrap().0,
+            fresh
+        );
+
+        // A nonzero but insufficient solver budget
+        // is charged conservatively.
+
+        assert!(
+            a.cognitive_furyan_resolve_single(
+                0,1
+            ).is_err()
+        );
+
+        let refused=a.cognitive_usage().unwrap().0;
+
+        for i in 0..12{
+            assert_eq!(
+                refused[i]-fresh[i],
+                if i==5 || i==10{1}else{0}
+            );
+        }
+
+        let recovered=
+            a.cognitive_furyan_resolve_single(
+                0,32
+            ).unwrap();
+
+        a.cognitive_furyan_validate(
+            &recovered
+        ).unwrap();
+
+        assert!(
+            a.cognitive_coordinate().unwrap()
+                ==coordinate
+        );
+
+        a.cognitive_turn_end().unwrap();
+        b.cognitive_turn_end().unwrap();
+
+        a.close();
+        b.close();
+
+        println!("OWNER_RESOLVED_PORTS=60");
+        println!("OWNER_LEDGER_DIMENSIONS=12");
+        println!("OWNER_RESERVED_VISITS=1920");
+        println!("OWNER_CHARGED_READS=120");
+        println!("OWNER_EXACT_LEDGER_DELTA=PASS");
+        println!("OWNER_ATOMIC_FUEL_REFUSAL=PASS");
+        println!("OWNER_CROSS_OWNER_REFUSAL=PASS");
+        println!("OWNER_STALE_TURN_REFUSAL=PASS");
+        println!("OWNER_INDETERMINATE_CHARGE=PASS");
+        println!("OWNER_FRESH_TURN_RECOVERY=PASS");
+        println!("OWNER_COORDINATE_CONSERVATION=PASS");
+        println!("FURYAN_OWNER_ACCOUNTING=PASS");
+    }
+
+    #[test]
+    fn furyan_live_certificate_authority(){
+
+        let mut a=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[111;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        let mut b=Core::new(SessionTemplate{
+            capacity:16,
+            nonce_seed:[112;32],
+            operator_label:[1;32],
+            runtime_label:[2;32]
+        }).unwrap();
+
+        a.open().unwrap();
+        b.open().unwrap();
+
+        let _source_a=source(&mut a);
+        let _source_b=source(&mut b);
+
+        a.cognitive_attach(16,16,32).unwrap();
+        b.cognitive_attach(16,16,32).unwrap();
+
+        assert!(
+            a.cognitive_furyan_prepare(0).is_err()
+        );
+
+        a.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        b.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        let initial=
+            a.cognitive_coordinate().unwrap();
+
+        let certificate=
+            a.cognitive_furyan_prepare(0).unwrap();
+
+        a.cognitive_furyan_validate(
+            &certificate
+        ).unwrap();
+
+        assert!(
+            a.cognitive_coordinate().unwrap()==initial
+        );
+
+        assert!(
+            b.cognitive_furyan_validate(
+                &certificate
+            ).is_err()
+        );
+
+        assert!(
+            a.cognitive_furyan_prepare(60).is_err()
+        );
+
+        assert!(
+            a.cognitive_furyan_prepare(
+                u32::MAX
+            ).is_err()
+        );
+
+        let before=
+            a.cognitive_governor_observe().unwrap();
+
+        assert_eq!(before.transaction,0);
+
+        a.cognitive_begin().unwrap();
+
+        assert!(
+            a.cognitive_furyan_prepare(0).is_err()
+        );
+
+        assert!(
+            a.cognitive_furyan_validate(
+                &certificate
+            ).is_err()
+        );
+
+        a.cognitive_abort().unwrap();
+
+        let after=
+            a.cognitive_governor_observe().unwrap();
+
+        assert_eq!(after.transaction,0);
+
+        assert!(
+            a.cognitive_coordinate().unwrap()==initial
+        );
+
+        a.cognitive_turn_end().unwrap();
+
+        assert!(
+            a.cognitive_furyan_validate(
+                &certificate
+            ).is_err()
+        );
+
+        a.cognitive_turn_start(
+            &read_budget()
+        ).unwrap();
+
+        assert!(
+            a.cognitive_furyan_validate(
+                &certificate
+            ).is_err()
+        );
+
+        let fresh=
+            a.cognitive_furyan_prepare(0).unwrap();
+
+        a.cognitive_furyan_validate(
+            &fresh
+        ).unwrap();
+
+        assert!(
+            a.cognitive_coordinate().unwrap()==initial
+        );
+
+        a.cognitive_turn_end().unwrap();
+        b.cognitive_turn_end().unwrap();
+
+        /*
+         * All 60 physical ports through the actual
+         * owner preparation and validation boundary.
+         *
+         * Each arm has a fresh bounded turn.
+         */
+
+        for port in 0..60u32{
+            a.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let coordinate=
+                a.cognitive_coordinate().unwrap();
+
+            let proposal=
+                a.cognitive_furyan_prepare(port)
+                    .unwrap();
+
+            a.cognitive_furyan_validate(
+                &proposal
+            ).unwrap();
+
+            let observed=
+                a.cognitive_governor_observe()
+                    .unwrap();
+
+            assert_eq!(observed.transaction,0);
+
+            assert!(
+                a.cognitive_coordinate().unwrap()
+                    ==coordinate
+            );
+
+            a.cognitive_turn_end().unwrap();
+        }
+
+        println!("LIVE_OWNER_PREPARATION=PASS");
+        println!("LIVE_OWNER_VALIDATION=PASS");
+        println!("CROSS_OWNER_REFUSAL=PASS");
+        println!("INVALID_PORT_REFUSAL=PASS");
+        println!("CLOSED_TURN_REFUSAL=PASS");
+        println!("TRANSACTION_EXCLUSION=PASS");
+        println!("TURN_REVISION_INVALIDATION=PASS");
+        println!("FRESH_CERTIFICATE_RECOVERY=PASS");
+        println!("LIVE_PHYSICAL_PORTS=60");
+        println!("COMMITTED_COORDINATE_CONSERVATION=PASS");
+        println!("FURYAN_LIVE_CERTIFICATE_AUTHORITY=PASS");
+    }
 
     #[test]
     fn m2jd_c3d_abort_only_authority(){
@@ -31486,6 +33610,178 @@ impl Core {
         self.cognitive_governor_stage_ordered(operation)
     }
 
+
+    /// Consume the exact governor-selected operation.
+    /// Successful staging remains private until commit.
+    fn cognitive_governor_stage_furyan(
+        &mut self,
+        operation:GovernorOrderedOperation,
+        search_fuel:u64
+    )->NativeResult<TransportStats>{
+
+        let authority=self.cognitive_governor_observe()?;
+
+        if authority.coordinate!=operation.coordinate ||
+            authority.admission_revision!=
+                operation.admission_revision ||
+            authority.turn_open!=1 ||
+            authority.transaction!=0 ||
+            authority.poisoned!=0
+        {
+            return Err(304);
+        }
+
+        let plan=&operation.proposal.plan;
+
+        if plan.arcs().len()!=1 ||
+            plan.codes().len()!=2
+        {
+            return Err(INVALID);
+        }
+
+        let arc=plan.arcs()[0];
+
+        self.cognitive_call(|r,t|{
+
+            if t.is_some(){
+                return Err(BUSY);
+            }
+
+            let certificate:FuryanOwnerCertificate=
+                output(|o|unsafe{
+                    ct_furyan_resolve_arc(
+                        r,arc,search_fuel,o
+                    )
+                })?;
+
+            let mut token=0u64;
+
+            let stats:TransportStats=
+                output(|o|unsafe{
+                    ct_furyan_begin_single_arc(
+                        r,
+                        &certificate,
+                        plan.codes().as_ptr(),
+                        2,
+                        arc,
+                        plan.seed(),
+                        plan.limits,
+                        plan.mode,
+                        plan.transformation().id(),
+                        plan.keys.as_ptr(),
+                        plan.locators.as_ptr(),
+                        plan.initial_sheet,
+                        &mut token,
+                        o
+                    )
+                })?;
+
+            *t=Some(token);
+
+            Ok(stats)
+        })
+    }
+
+    /// Explicit Furyan-constrained governor dispatch.
+    ///
+    /// Exactly one selected directed exceptional-anchor
+    /// port is supported. No uncertified fallback.
+    /// Caller retains commit and abort authority.
+    pub fn cognitive_governor_dispatch_furyan(
+        &mut self,
+        objective:NativeGovernorObjective,
+        keys:&[Key],
+        limits:Limits,
+        mode:OrderedNumericalMode,
+        step_limit:u32,
+        arc_limit:u32,
+        search_fuel:u64,
+    )->NativeResult<TransportStats>{
+
+        if self.refinement_session.is_some(){
+            return Err(BUSY);
+        }
+
+        if objective.kind!=
+            NativeGovernorGoal::SelectAdjacent as u32 ||
+            objective.max_arcs!=1 ||
+            keys.len()!=2 ||
+            step_limit!=1 ||
+            arc_limit!=1 ||
+            search_fuel==0
+        {
+            return Err(INVALID);
+        }
+
+        let initial=self.cognitive_governor_observe()?;
+
+        if initial.turn_open!=1 ||
+            initial.transaction!=0 ||
+            initial.poisoned!=0
+        {
+            return Err(INVALID);
+        }
+
+        // Existing deterministic nanoGPT selection.
+        // No caller-supplied arc or transport operation.
+
+        let selected=self.cognitive_governor_construct(
+            &initial.coordinate,
+            &objective,
+            Some(&keys[1])
+        )?;
+
+        if !selected.selected() ||
+            selected.arcs().len()!=1 ||
+            selected.committed_row().is_none()
+        {
+            return Err(306);
+        }
+
+        let word=PhysicalWord::new(
+            objective.origin_code,
+            objective.initial_sheet,
+            selected.arcs()
+        )?;
+
+        let proposal=self.cognitive_plan_ordered_word(
+            &initial.coordinate,
+            word,
+            keys,
+            limits,
+            mode
+        )?;
+
+        if proposal.arcs()!=selected.arcs() ||
+            proposal.codes().len()!=2 ||
+            proposal.codes()[0]!=objective.origin_code ||
+            proposal.mode()!=mode
+        {
+            return Err(305);
+        }
+
+        let authority=self.cognitive_governor_observe()?;
+
+        if authority.coordinate!=initial.coordinate ||
+            authority.admission_revision!=
+                initial.admission_revision ||
+            authority.turn_open!=1 ||
+            authority.transaction!=0 ||
+            authority.poisoned!=0
+        {
+            return Err(304);
+        }
+
+        self.cognitive_governor_stage_furyan(
+            GovernorOrderedOperation{
+                coordinate:authority.coordinate,
+                admission_revision:authority.admission_revision,
+                proposal
+            },
+            search_fuel
+        )
+    }
+
     /// Synchronous bounded refinement dispatch.
     ///
     /// The caller lends a fixed-capacity search workspace.
@@ -32436,5 +34732,120 @@ mod m2je_r3_profile {
     pub(super) fn end()->[(u64,u64);N]{
         ACTIVE.with(|v|v.set(false));
         DATA.with(|v|v.get())
+    }
+}
+
+
+/// Opaque, owner-issued Furyan proposal.
+/// No independent execution or mutation authority.
+#[repr(C, align(8))]
+pub struct FuryanOwnerCertificate {
+    bytes:[::core::mem::MaybeUninit<u8>; 3776]
+}
+
+const _: [(); 3776] =
+    [(); ::core::mem::size_of::<FuryanOwnerCertificate>()];
+
+const _: [(); 8] =
+    [(); ::core::mem::align_of::<FuryanOwnerCertificate>()];
+
+impl Core {
+    /// Prepare a rank-zero single-port certificate.
+    pub fn cognitive_furyan_prepare(
+        &mut self,
+        port:u32
+    )->NativeResult<FuryanOwnerCertificate>{
+        self.cognitive_call(|r,t|{
+            if t.is_some(){
+                return Err(BUSY);
+            }
+
+            output(|o|unsafe{
+                ct_furyan_prepare_single(r,port,o)
+            })
+        })
+    }
+
+    /// Revalidate without staging an intervention.
+    pub fn cognitive_furyan_validate(
+        &mut self,
+        certificate:&FuryanOwnerCertificate
+    )->NativeResult<()>{
+        self.cognitive_call(|r,t|{
+            if t.is_some(){
+                return Err(BUSY);
+            }
+
+            let rc=unsafe{
+                ct_furyan_validate(r,certificate)
+            };
+
+            if rc==0{Ok(())}else{Err(rc)}
+        })
+    }
+
+    /// Stage a certified single-arc intervention.
+    /// Existing Core operations own commit and abort.
+    pub fn cognitive_furyan_stage_single(
+        &mut self,
+        certificate:&FuryanOwnerCertificate,
+        codes:&[u32;2],
+        arc:u32,
+        seed:u32,
+        limits:Limits,
+        mode:u32,
+        expected_op:u32,
+        keys:&[Key;2],
+        locators:&[Locator;2],
+        initial_sheet:u32
+    )->NativeResult<TransportStats>{
+        self.cognitive_call(|r,t|{
+            if t.is_some(){
+                return Err(BUSY);
+            }
+
+            let mut token=0u64;
+
+            let stats:TransportStats=output(|o|unsafe{
+                ct_furyan_begin_single_arc(
+                    r,certificate,
+                    codes.as_ptr(),2,
+                    arc,seed,limits,
+                    mode,expected_op,
+                    keys.as_ptr(),
+                    locators.as_ptr(),
+                    initial_sheet,
+                    &mut token,o
+                )
+            })?;
+
+            *t=Some(token);
+
+            Ok(stats)
+        })
+    }
+}
+
+
+impl Core {
+    /// Resolve a single physical port using reserved
+    /// owner search fuel. Does not stage an intervention.
+    pub fn cognitive_furyan_resolve_single(
+        &mut self,
+        port:u32,
+        fuel:u64
+    )->NativeResult<FuryanOwnerCertificate>{
+
+        self.cognitive_call(|r,t|{
+            if t.is_some(){
+                return Err(BUSY);
+            }
+
+            output(|o|unsafe{
+                ct_furyan_resolve_single(
+                    r,port,fuel,o
+                )
+            })
+        })
     }
 }
