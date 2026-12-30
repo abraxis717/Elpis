@@ -3310,3 +3310,5 @@ int gm_owner_charge_selector_predictions(
         }}
     );
 }
+
+#include "../FuryanLocusOracle/src/furyan_owner.inc"

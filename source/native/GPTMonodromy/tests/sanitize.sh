@@ -12,7 +12,7 @@ binary=$(python3 -c 'import json,sys; print(next(v["executable"] for v in map(js
 LD_PRELOAD=$("$CC" -print-file-name=libasan.so) "$binary" --test-threads=1 --nocapture >san-owner.log 2>&1 || { tail -20 san-owner.log; exit 1; }
 grep -q M0_OWNER=PASS san-owner.log
 grep -q M2B_CONTROLS=PASS san-owner.log
-grep '59 passed; 0 failed' san-owner.log
+grep '67 passed; 0 failed' san-owner.log
 for f in instrumented/*.o; do
     nm "$f" >symbols.tmp
     grep -q __asan symbols.tmp
@@ -27,7 +27,7 @@ for f in instrumented/*.o; do
         exit 1
     fi
 done >instrumentation.log
-test "$(wc -l <instrumentation.log)" -eq 23
+test "$(wc -l <instrumentation.log)" -eq 30
 test "$(grep -c '^geodome_embedded\.o ASAN=YES UBSAN=' instrumentation.log)" -eq 1
-test "$(grep -v '^geodome_embedded\.o ' instrumentation.log | grep -c ' ASAN=YES UBSAN=YES$')" -eq 22
+test "$(grep -v '^geodome_embedded\.o ' instrumentation.log | grep -c ' ASAN=YES UBSAN=YES$')" -eq 29
 cat instrumentation.log
