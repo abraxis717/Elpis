@@ -27,6 +27,26 @@ gd_status gd_xyz(const gd_index *idx, uint32_t v, double out[3]);
 gd_status gd_face(const gd_index *idx, uint32_t f, uint32_t out[3]);
 gd_status gd_neighbors(const gd_index *idx, uint32_t v, uint32_t out[6], uint32_t *count);
 gd_status gd_arc_id(const gd_index *idx, uint32_t u, uint32_t v, uint32_t *arc);
+
+/*
+ * Obtain canonical neighbors and corresponding directed
+ * arcs from the same immutable geometry authority.
+ * Outputs are published only on success.
+ * Output arrays and count must not overlap.
+ */
+/* Canonical physical degree; no neighborhood reconstruction. */
+gd_status gd_degree(
+    const gd_index *idx,
+    uint32_t vertex,
+    uint32_t *degree);
+
+gd_status gd_adjacency(
+    const gd_index *idx,
+    uint32_t source,
+    uint32_t neighbors[6],
+    uint32_t arcs[6],
+    uint32_t *count);
+
 gd_status gd_arc_endpoints(const gd_index *idx, uint32_t arc, uint32_t *u, uint32_t *v);
 /* Prefix represented by (depth, radix-7 code); root is (0,0). */
 gd_status gd_prefix_count(const gd_index *idx, uint32_t depth, uint32_t code, uint32_t *count);

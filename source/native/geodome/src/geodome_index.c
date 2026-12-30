@@ -85,6 +85,60 @@ gd_status gd_xyz(const gd_index *g,uint32_t v,double out[3]){if(!g||!out||v>=GD_
 gd_status gd_face(const gd_index *g,uint32_t f,uint32_t out[3]){if(!g||!out||f>=GD_FACES)return GD_RANGE;memcpy(out,g->faces+3u*f,3*sizeof(uint32_t));return GD_OK;}
 gd_status gd_neighbors(const gd_index *g,uint32_t v,uint32_t out[6],uint32_t *n){if(!g||!out||!n||v>=GD_VERTICES)return GD_RANGE;memcpy(out,g->neighbors+6u*v,g->degrees[v]*sizeof(uint32_t));*n=g->degrees[v];return GD_OK;}
 gd_status gd_arc_id(const gd_index *g,uint32_t u,uint32_t v,uint32_t *arc){if(!g||!arc||u>=GD_VERTICES||v>=GD_VERTICES)return GD_RANGE;if(u==v)return GD_NONEDGE;uint64_t e=gd_edge(u,v);uint32_t i=lower64(g->edges,GD_EDGES,e);if(i==GD_EDGES||g->edges[i]!=e)return GD_NONEDGE;*arc=2u*i+(u>v);return GD_OK;}
+
+gd_status gd_degree(
+    const gd_index *g,
+    uint32_t vertex,
+    uint32_t *degree)
+{
+    if (!g || !degree || vertex>=GD_VERTICES)
+        return GD_RANGE;
+
+    *degree=g->degrees[vertex];
+
+    return GD_OK;
+}
+
+gd_status gd_adjacency(
+    const gd_index *g,
+    uint32_t source,
+    uint32_t neighbors[6],
+    uint32_t arcs[6],
+    uint32_t *count)
+{
+    if (!g || !neighbors || !arcs || !count ||
+        neighbors==arcs || source>=GD_VERTICES)
+        return GD_RANGE;
+
+    uint32_t vertices[6],next[6],degree;
+
+    gd_status rc=gd_neighbors(
+        g,source,vertices,&degree);
+
+    if (rc!=GD_OK)
+        return rc;
+
+    if (degree<5u || degree>6u)
+        return GD_INVARIANT;
+
+    for (uint32_t i=0;i<degree;++i) {
+        rc=gd_arc_id(
+            g,source,vertices[i],&next[i]);
+
+        if (rc!=GD_OK)
+            return rc;
+    }
+
+    for (uint32_t i=0;i<degree;++i) {
+        neighbors[i]=vertices[i];
+        arcs[i]=next[i];
+    }
+
+    *count=degree;
+
+    return GD_OK;
+}
+
 gd_status gd_arc_endpoints(const gd_index *g,uint32_t arc,uint32_t *u,uint32_t *v){if(!g||!u||!v||u==v||arc>=GD_ARCS)return GD_RANGE;uint64_t e=g->edges[arc/2];uint32_t a=(uint32_t)(e>>GD_SHIFT),b=(uint32_t)(e&GD_MASK);*u=arc%2?b:a;*v=arc%2?a:b;return GD_OK;}
 static gd_status span(const gd_index *g,uint32_t d,uint32_t c,uint32_t *lo,uint32_t *hi){if(!g||d>GD_DEPTH||c>=gd_pow7(d))return GD_RANGE;uint32_t p=gd_pow7(GD_DEPTH-d);*lo=lower32(g->sorted,GD_VERTICES,c*p);*hi=lower32(g->sorted,GD_VERTICES,(c+1)*p);return GD_OK;}
 gd_status gd_prefix_count(const gd_index *g,uint32_t d,uint32_t c,uint32_t *n){uint32_t l,h;if(!n||span(g,d,c,&l,&h)!=GD_OK)return GD_RANGE;*n=h-l;return GD_OK;}

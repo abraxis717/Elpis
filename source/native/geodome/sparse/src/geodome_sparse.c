@@ -190,6 +190,32 @@ gd_status gd_arc_id(
            GD_NONEDGE:rc;
 }
 
+
+gd_status gd_degree(
+    const gd_index *g,
+    uint32_t vertex,
+    uint32_t *degree)
+{
+    if (!g)
+        return GD_RANGE;
+
+    return gdq_degree(vertex,degree);
+}
+
+gd_status gd_adjacency(
+    const gd_index *g,
+    uint32_t source,
+    uint32_t neighbors[6],
+    uint32_t arcs[6],
+    uint32_t *count)
+{
+    if (!g)
+        return GD_RANGE;
+
+    return gde_adjacency(
+        g->edges,source,neighbors,arcs,count);
+}
+
 gd_status gd_arc_endpoints(
     const gd_index *g,uint32_t arc,
     uint32_t *u,uint32_t *v)

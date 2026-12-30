@@ -12,7 +12,7 @@ binary=$(python3 -c 'import json,sys; print(next(v["executable"] for v in map(js
 LD_PRELOAD=$("$CC" -print-file-name=libasan.so) "$binary" --test-threads=1 --nocapture >san-owner.log 2>&1 || { tail -20 san-owner.log; exit 1; }
 grep -q M0_OWNER=PASS san-owner.log
 grep -q M2B_CONTROLS=PASS san-owner.log
-grep '46 passed; 0 failed' san-owner.log
+grep '59 passed; 0 failed' san-owner.log
 for f in instrumented/*.o; do
     nm "$f" >symbols.tmp
     grep -q __asan symbols.tmp

@@ -44,7 +44,7 @@ for profile in debug release; do
     grep -q 'M0_OWNER=PASS' "$profile.log"
     grep -q 'M2B_CONTROLS=PASS' "$profile.log"
     grep -q NANOGPT_OWNER_INFERENCE=PASS "$profile.log"
-    grep -q '46 passed; 0 failed' "$profile.log"
+    grep -q '59 passed; 0 failed' "$profile.log"
     grep -E 'OWNER_NS|M0 |M0_OWNER|test result:' "$profile.log"
 done
 source "$m/tests/check.sh"

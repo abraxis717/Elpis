@@ -198,8 +198,7 @@ int gms_search_metered(
 
         uint32_t neighbors[6],arcs[6],degree;
 
-        if(gd_neighbors(
-            g,n.vertex,neighbors,&degree)!=GD_OK||
+        if(gd_degree(g,n.vertex,&degree)!=GD_OK||
            degree>6)
             return GMS_INVARIANT;
 
@@ -208,13 +207,13 @@ int gms_search_metered(
             if(fuel_rc)return fuel_rc;
         }
 
-        for(uint32_t i=0;i<degree;++i){
+        uint32_t ranked_degree;
 
-            if(gd_arc_id(
-                g,n.vertex,neighbors[i],
-                &arcs[i])!=GD_OK)
-                return GMS_INVARIANT;
-        }
+        if(gd_adjacency(
+            g,n.vertex,neighbors,arcs,
+            &ranked_degree)!=GD_OK ||
+            ranked_degree!=degree)
+            return GMS_INVARIANT;
 
         gms_private_sort_arcs(arcs,neighbors,degree);
 

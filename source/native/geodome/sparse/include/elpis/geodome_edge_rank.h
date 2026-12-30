@@ -55,6 +55,14 @@ gd_status gde_edge_endpoints(
  * Directed arc:
  * 2*edge + (source > destination).
  */
+
+gd_status gde_adjacency(
+    const gde_index *g,
+    uint32_t source,
+    uint32_t neighbors[6],
+    uint32_t arcs[6],
+    uint32_t *count);
+
 gd_status gde_arc_id(
     const gde_index *g,
     uint32_t source,
