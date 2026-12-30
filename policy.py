@@ -113,7 +113,7 @@ EXTRA.update({
     'source/native/GPTMonodromy/tests/check.sh': 'f360f86f188c29acc3a2e67dd44e5d418fdd16d70e2e33b4833a7f7272e84cf6',
     'source/native/GPTMonodromy/tests/oracle.py': 'c3462278b18079d94195c9f5df65f06f14aecb7e00d9c1a8d1b92780e9ffd3db',
     'source/native/GPTMonodromy/tests/owner.rs': 'e5533d480378624b7f3d3efeb8292e021cf420298261a5736cdeac56c54aefd6',
-    'source/native/GPTMonodromy/tests/sanitize.sh': '95b72954456941ce16e5ca92f61fd4c7c2698fb1c07f6a8d89ca06c90ed6d9eb',
+    'source/native/GPTMonodromy/tests/sanitize.sh': 'ab77bdcf57ebda1b8de020a8e251512b502984d2ca3b3b9a4a594743e8f93892',
     'source/native/GPTMonodromy/tests/verify.c': '283168ec5ec6592cb6c6d4fd2d6167f8b884e07ef81a39b25faeeffab5c3f1bd',
 })
 
