@@ -104,7 +104,7 @@ int gm_ports_at(
     gm_physical_port out[GM_PORTS_PER_ANCHOR]
 )
 {
-    gm_physical_port next[GM_PORTS_PER_ANCHOR];
+    gm_physical_port next[GM_PORTS_PER_ANCHOR] = {0};
 
     uint32_t anchor;
     uint32_t neighbors[6];
