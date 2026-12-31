@@ -1,0 +1,768 @@
+[
+  {
+    "authority_sha256": "b88c2b29fef18c54a9049ba8d356847ceda2e0d311a1a9f6af0209de7ce8fe71",
+    "evidence_class": "source_derived",
+    "evidence_id": "dcaa9de8dfb0a74a8035edbec6dc6d8e12fc8f3008137a57166567edf4f80383",
+    "family": "MUTATE",
+    "kind": "delegation",
+    "macro_authority": {
+      "compiler_endpoints": {
+        "expansion": {
+          "address": {
+            "column": 1,
+            "domain": "native",
+            "line": 76,
+            "offset": 3864,
+            "source": "source/native/CGC/src/cgc_pool.c",
+            "source_bytes": 5135,
+            "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+            "token_bytes": 6,
+            "token_hex": "4d5554415445",
+            "token_text": "MUTATE"
+          },
+          "raw_location": {
+            "col": 1,
+            "file": "/Users/Shared/Elpis_Harness_DEV/Elpis_RecurrentOwner_R5/source/native/CGC/src/cgc_pool.c",
+            "includedFrom": {
+              "file": "/Users/Shared/Elpis_Harness_DEV/Elpis_RecurrentOwner_R5/source/native/runtime/cognitive_transaction/src/pool_image.c"
+            },
+            "line": 76,
+            "offset": 3864,
+            "tokLen": 6
+          },
+          "status": "ENDPOINT_AUTHENTICATED"
+        },
+        "spelling": {
+          "address": null,
+          "raw_location": {
+            "col": 1,
+            "file": "<scratch space>",
+            "line": 44,
+            "offset": 1338,
+            "tokLen": 9
+          },
+          "status": "NON_FILE_LOCATION"
+        }
+      },
+      "compiler_signature": {
+        "qualType": "cgr_status (cgp_pool *, const cgp_handle *)"
+      },
+      "family": "MUTATE",
+      "invocation": {
+        "address": {
+          "column": 1,
+          "line": 76,
+          "offset": 3864,
+          "source": "source/native/CGC/src/cgc_pool.c",
+          "source_bytes": 5135,
+          "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+          "token_bytes": 6
+        },
+        "family": "MUTATE",
+        "partition": 17,
+        "source_line": "MUTATE(begin)"
+      },
+      "macro_chain_authority": "PENDING",
+      "macro_definition": {
+        "column": 1,
+        "line": 75,
+        "offset": 3711,
+        "source": "source/native/CGC/src/cgc_pool.c",
+        "source_bytes": 5135,
+        "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+        "token_bytes": 153
+      },
+      "macro_definition_sha256": "550573e2f07b1224ac38150368f6b3775e551fd2562ab952cad8d05efa925738",
+      "name": "cgp_begin",
+      "object": "pool_image.o",
+      "ordinal": 6722,
+      "partition": 17,
+      "provenance_status": "INVOCATION_AUTHENTICATED",
+      "translation_unit": "source/native/runtime/cognitive_transaction/src/pool_image.c"
+    },
+    "source": "d70d94f55e54d3cc02ca27dee11a8deeacaae730ef1d089bcc9167250c0a6c9d",
+    "source_name": "cgp_begin",
+    "target": "92e67d70c548fbc8898c2d28417bbc9a599e53931eedd687e2ab1bfdc6b12e74",
+    "target_name": "cgr_begin"
+  },
+  {
+    "authority_sha256": "b88c2b29fef18c54a9049ba8d356847ceda2e0d311a1a9f6af0209de7ce8fe71",
+    "evidence_class": "source_derived",
+    "evidence_id": "75c71248a9f0fe57b4b3868fb2fc3b66d2fa99998b79e7bb261c211652a493bc",
+    "family": "MUTATE",
+    "kind": "delegation",
+    "macro_authority": {
+      "compiler_endpoints": {
+        "expansion": {
+          "address": {
+            "column": 1,
+            "domain": "native",
+            "line": 77,
+            "offset": 3878,
+            "source": "source/native/CGC/src/cgc_pool.c",
+            "source_bytes": 5135,
+            "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+            "token_bytes": 6,
+            "token_hex": "4d5554415445",
+            "token_text": "MUTATE"
+          },
+          "raw_location": {
+            "col": 1,
+            "file": "/Users/Shared/Elpis_Harness_DEV/Elpis_RecurrentOwner_R5/source/native/CGC/src/cgc_pool.c",
+            "includedFrom": {
+              "file": "/Users/Shared/Elpis_Harness_DEV/Elpis_RecurrentOwner_R5/source/native/runtime/cognitive_transaction/src/pool_image.c"
+            },
+            "line": 77,
+            "offset": 3878,
+            "tokLen": 6
+          },
+          "status": "ENDPOINT_AUTHENTICATED"
+        },
+        "spelling": {
+          "address": null,
+          "raw_location": {
+            "col": 1,
+            "file": "<scratch space>",
+            "line": 46,
+            "offset": 1360,
+            "tokLen": 18
+          },
+          "status": "NON_FILE_LOCATION"
+        }
+      },
+      "compiler_signature": {
+        "qualType": "cgr_status (cgp_pool *, const cgp_handle *)"
+      },
+      "family": "MUTATE",
+      "invocation": {
+        "address": {
+          "column": 1,
+          "line": 77,
+          "offset": 3878,
+          "source": "source/native/CGC/src/cgc_pool.c",
+          "source_bytes": 5135,
+          "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+          "token_bytes": 6
+        },
+        "family": "MUTATE",
+        "partition": 17,
+        "source_line": "MUTATE(propose_update)"
+      },
+      "macro_chain_authority": "PENDING",
+      "macro_definition": {
+        "column": 1,
+        "line": 75,
+        "offset": 3711,
+        "source": "source/native/CGC/src/cgc_pool.c",
+        "source_bytes": 5135,
+        "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+        "token_bytes": 153
+      },
+      "macro_definition_sha256": "550573e2f07b1224ac38150368f6b3775e551fd2562ab952cad8d05efa925738",
+      "name": "cgp_propose_update",
+      "object": "pool_image.o",
+      "ordinal": 6754,
+      "partition": 17,
+      "provenance_status": "INVOCATION_AUTHENTICATED",
+      "translation_unit": "source/native/runtime/cognitive_transaction/src/pool_image.c"
+    },
+    "source": "f3522400fdf491f8e988b0cc3535e74a8e336a3a4a91db21839483926315b3e1",
+    "source_name": "cgp_propose_update",
+    "target": "cad8aefe08fe3036ec9ddd58050552ed82cfea6633a4456befc5d44959bdbd4a",
+    "target_name": "cgr_propose_update"
+  },
+  {
+    "authority_sha256": "b88c2b29fef18c54a9049ba8d356847ceda2e0d311a1a9f6af0209de7ce8fe71",
+    "evidence_class": "source_derived",
+    "evidence_id": "9e49388aa457b17ca1f425d5c459b1f3071d9bf5ab6f81992beb9e88da44d225",
+    "family": "MUTATE",
+    "kind": "delegation",
+    "macro_authority": {
+      "compiler_endpoints": {
+        "expansion": {
+          "address": {
+            "column": 1,
+            "domain": "native",
+            "line": 78,
+            "offset": 3901,
+            "source": "source/native/CGC/src/cgc_pool.c",
+            "source_bytes": 5135,
+            "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+            "token_bytes": 6,
+            "token_hex": "4d5554415445",
+            "token_text": "MUTATE"
+          },
+          "raw_location": {
+            "col": 1,
+            "file": "/Users/Shared/Elpis_Harness_DEV/Elpis_RecurrentOwner_R5/source/native/CGC/src/cgc_pool.c",
+            "includedFrom": {
+              "file": "/Users/Shared/Elpis_Harness_DEV/Elpis_RecurrentOwner_R5/source/native/runtime/cognitive_transaction/src/pool_image.c"
+            },
+            "line": 78,
+            "offset": 3901,
+            "tokLen": 6
+          },
+          "status": "ENDPOINT_AUTHENTICATED"
+        },
+        "spelling": {
+          "address": null,
+          "raw_location": {
+            "col": 1,
+            "file": "<scratch space>",
+            "line": 48,
+            "offset": 1400,
+            "tokLen": 9
+          },
+          "status": "NON_FILE_LOCATION"
+        }
+      },
+      "compiler_signature": {
+        "qualType": "cgr_status (cgp_pool *, const cgp_handle *)"
+      },
+      "family": "MUTATE",
+      "invocation": {
+        "address": {
+          "column": 1,
+          "line": 78,
+          "offset": 3901,
+          "source": "source/native/CGC/src/cgc_pool.c",
+          "source_bytes": 5135,
+          "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+          "token_bytes": 6
+        },
+        "family": "MUTATE",
+        "partition": 17,
+        "source_line": "MUTATE(learn)"
+      },
+      "macro_chain_authority": "PENDING",
+      "macro_definition": {
+        "column": 1,
+        "line": 75,
+        "offset": 3711,
+        "source": "source/native/CGC/src/cgc_pool.c",
+        "source_bytes": 5135,
+        "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+        "token_bytes": 153
+      },
+      "macro_definition_sha256": "550573e2f07b1224ac38150368f6b3775e551fd2562ab952cad8d05efa925738",
+      "name": "cgp_learn",
+      "object": "pool_image.o",
+      "ordinal": 6786,
+      "partition": 17,
+      "provenance_status": "INVOCATION_AUTHENTICATED",
+      "translation_unit": "source/native/runtime/cognitive_transaction/src/pool_image.c"
+    },
+    "source": "2c0238845732e4283d6cd05ec810c82b302efefe17300b1667d7319395b9138f",
+    "source_name": "cgp_learn",
+    "target": "91bcb852cc76c89c97e6f71d55a43e93e6aca39a0c597afe9884fe94605c9092",
+    "target_name": "cgr_learn"
+  },
+  {
+    "authority_sha256": "b88c2b29fef18c54a9049ba8d356847ceda2e0d311a1a9f6af0209de7ce8fe71",
+    "evidence_class": "source_derived",
+    "evidence_id": "d8cf246b3ad302a10de31823674690558f1f46e1b308d6846c3133e67ac92f76",
+    "family": "MUTATE",
+    "kind": "delegation",
+    "macro_authority": {
+      "compiler_endpoints": {
+        "expansion": {
+          "address": {
+            "column": 1,
+            "domain": "native",
+            "line": 79,
+            "offset": 3915,
+            "source": "source/native/CGC/src/cgc_pool.c",
+            "source_bytes": 5135,
+            "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+            "token_bytes": 6,
+            "token_hex": "4d5554415445",
+            "token_text": "MUTATE"
+          },
+          "raw_location": {
+            "col": 1,
+            "file": "/Users/Shared/Elpis_Harness_DEV/Elpis_RecurrentOwner_R5/source/native/CGC/src/cgc_pool.c",
+            "includedFrom": {
+              "file": "/Users/Shared/Elpis_Harness_DEV/Elpis_RecurrentOwner_R5/source/native/runtime/cognitive_transaction/src/pool_image.c"
+            },
+            "line": 79,
+            "offset": 3915,
+            "tokLen": 6
+          },
+          "status": "ENDPOINT_AUTHENTICATED"
+        },
+        "spelling": {
+          "address": null,
+          "raw_location": {
+            "col": 1,
+            "file": "<scratch space>",
+            "line": 50,
+            "offset": 1422,
+            "tokLen": 15
+          },
+          "status": "NON_FILE_LOCATION"
+        }
+      },
+      "compiler_signature": {
+        "qualType": "cgr_status (cgp_pool *, const cgp_handle *)"
+      },
+      "family": "MUTATE",
+      "invocation": {
+        "address": {
+          "column": 1,
+          "line": 79,
+          "offset": 3915,
+          "source": "source/native/CGC/src/cgc_pool.c",
+          "source_bytes": 5135,
+          "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+          "token_bytes": 6
+        },
+        "family": "MUTATE",
+        "partition": 17,
+        "source_line": "MUTATE(consolidate)"
+      },
+      "macro_chain_authority": "PENDING",
+      "macro_definition": {
+        "column": 1,
+        "line": 75,
+        "offset": 3711,
+        "source": "source/native/CGC/src/cgc_pool.c",
+        "source_bytes": 5135,
+        "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+        "token_bytes": 153
+      },
+      "macro_definition_sha256": "550573e2f07b1224ac38150368f6b3775e551fd2562ab952cad8d05efa925738",
+      "name": "cgp_consolidate",
+      "object": "pool_image.o",
+      "ordinal": 6818,
+      "partition": 17,
+      "provenance_status": "INVOCATION_AUTHENTICATED",
+      "translation_unit": "source/native/runtime/cognitive_transaction/src/pool_image.c"
+    },
+    "source": "f808d6d5ed479bd190a85379dd8d2d854580fe4098e12eb633be9d286e799596",
+    "source_name": "cgp_consolidate",
+    "target": "568951cf7378caab494b9302ca3aad86fe68a777fef1139e42e59d02244dad3f",
+    "target_name": "cgr_consolidate"
+  },
+  {
+    "authority_sha256": "b88c2b29fef18c54a9049ba8d356847ceda2e0d311a1a9f6af0209de7ce8fe71",
+    "evidence_class": "source_derived",
+    "evidence_id": "daa1608d4853bebe1da4b5bd9045cb4ce75189582bfc5fca6a3d2689a4e4c775",
+    "family": "MUTATE",
+    "kind": "delegation",
+    "macro_authority": {
+      "compiler_endpoints": {
+        "expansion": {
+          "address": {
+            "column": 1,
+            "domain": "native",
+            "line": 80,
+            "offset": 3935,
+            "source": "source/native/CGC/src/cgc_pool.c",
+            "source_bytes": 5135,
+            "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+            "token_bytes": 6,
+            "token_hex": "4d5554415445",
+            "token_text": "MUTATE"
+          },
+          "raw_location": {
+            "col": 1,
+            "file": "/Users/Shared/Elpis_Harness_DEV/Elpis_RecurrentOwner_R5/source/native/CGC/src/cgc_pool.c",
+            "includedFrom": {
+              "file": "/Users/Shared/Elpis_Harness_DEV/Elpis_RecurrentOwner_R5/source/native/runtime/cognitive_transaction/src/pool_image.c"
+            },
+            "line": 80,
+            "offset": 3935,
+            "tokLen": 6
+          },
+          "status": "ENDPOINT_AUTHENTICATED"
+        },
+        "spelling": {
+          "address": null,
+          "raw_location": {
+            "col": 1,
+            "file": "<scratch space>",
+            "line": 52,
+            "offset": 1456,
+            "tokLen": 14
+          },
+          "status": "NON_FILE_LOCATION"
+        }
+      },
+      "compiler_signature": {
+        "qualType": "cgr_status (cgp_pool *, const cgp_handle *)"
+      },
+      "family": "MUTATE",
+      "invocation": {
+        "address": {
+          "column": 1,
+          "line": 80,
+          "offset": 3935,
+          "source": "source/native/CGC/src/cgc_pool.c",
+          "source_bytes": 5135,
+          "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+          "token_bytes": 6
+        },
+        "family": "MUTATE",
+        "partition": 17,
+        "source_line": "MUTATE(reset_fast)"
+      },
+      "macro_chain_authority": "PENDING",
+      "macro_definition": {
+        "column": 1,
+        "line": 75,
+        "offset": 3711,
+        "source": "source/native/CGC/src/cgc_pool.c",
+        "source_bytes": 5135,
+        "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+        "token_bytes": 153
+      },
+      "macro_definition_sha256": "550573e2f07b1224ac38150368f6b3775e551fd2562ab952cad8d05efa925738",
+      "name": "cgp_reset_fast",
+      "object": "pool_image.o",
+      "ordinal": 6850,
+      "partition": 17,
+      "provenance_status": "INVOCATION_AUTHENTICATED",
+      "translation_unit": "source/native/runtime/cognitive_transaction/src/pool_image.c"
+    },
+    "source": "b44c48d79399864ebd5a6da6e1b8ad8ee2a10daf53e136b0ac0aa98b1c8515d9",
+    "source_name": "cgp_reset_fast",
+    "target": "954d97f537963f01c30c537a326864f5f3bad31d8f00fe691a4282afc019790d",
+    "target_name": "cgr_reset_fast"
+  },
+  {
+    "authority_sha256": "b88c2b29fef18c54a9049ba8d356847ceda2e0d311a1a9f6af0209de7ce8fe71",
+    "evidence_class": "source_derived",
+    "evidence_id": "0174251ab9ccf1d12d79fb61f10c0f17e7dcd35d29739d042dc5d94d23d3fcf2",
+    "family": "MUTATE",
+    "kind": "delegation",
+    "macro_authority": {
+      "compiler_endpoints": {
+        "expansion": {
+          "address": {
+            "column": 1,
+            "domain": "native",
+            "line": 81,
+            "offset": 3954,
+            "source": "source/native/CGC/src/cgc_pool.c",
+            "source_bytes": 5135,
+            "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+            "token_bytes": 6,
+            "token_hex": "4d5554415445",
+            "token_text": "MUTATE"
+          },
+          "raw_location": {
+            "col": 1,
+            "file": "/Users/Shared/Elpis_Harness_DEV/Elpis_RecurrentOwner_R5/source/native/CGC/src/cgc_pool.c",
+            "includedFrom": {
+              "file": "/Users/Shared/Elpis_Harness_DEV/Elpis_RecurrentOwner_R5/source/native/runtime/cognitive_transaction/src/pool_image.c"
+            },
+            "line": 81,
+            "offset": 3954,
+            "tokLen": 6
+          },
+          "status": "ENDPOINT_AUTHENTICATED"
+        },
+        "spelling": {
+          "address": null,
+          "raw_location": {
+            "col": 1,
+            "file": "<scratch space>",
+            "line": 54,
+            "offset": 1488,
+            "tokLen": 10
+          },
+          "status": "NON_FILE_LOCATION"
+        }
+      },
+      "compiler_signature": {
+        "qualType": "cgr_status (cgp_pool *, const cgp_handle *)"
+      },
+      "family": "MUTATE",
+      "invocation": {
+        "address": {
+          "column": 1,
+          "line": 81,
+          "offset": 3954,
+          "source": "source/native/CGC/src/cgc_pool.c",
+          "source_bytes": 5135,
+          "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+          "token_bytes": 6
+        },
+        "family": "MUTATE",
+        "partition": 17,
+        "source_line": "MUTATE(commit)"
+      },
+      "macro_chain_authority": "PENDING",
+      "macro_definition": {
+        "column": 1,
+        "line": 75,
+        "offset": 3711,
+        "source": "source/native/CGC/src/cgc_pool.c",
+        "source_bytes": 5135,
+        "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+        "token_bytes": 153
+      },
+      "macro_definition_sha256": "550573e2f07b1224ac38150368f6b3775e551fd2562ab952cad8d05efa925738",
+      "name": "cgp_commit",
+      "object": "pool_image.o",
+      "ordinal": 6882,
+      "partition": 17,
+      "provenance_status": "INVOCATION_AUTHENTICATED",
+      "translation_unit": "source/native/runtime/cognitive_transaction/src/pool_image.c"
+    },
+    "source": "3d033ce895b9ae5651737d89d8ddc37bc206d763be8c1fa50dfbcd43ae1e0660",
+    "source_name": "cgp_commit",
+    "target": "cb20ef5d56cf6cc1a592e7e392392597020053fc92ed18e011f3703abb6d4b8c",
+    "target_name": "cgr_commit"
+  },
+  {
+    "authority_sha256": "b88c2b29fef18c54a9049ba8d356847ceda2e0d311a1a9f6af0209de7ce8fe71",
+    "evidence_class": "source_derived",
+    "evidence_id": "b3d3e9022139ccf5de93341bd7d0839c3cf401e47a087db11f34de9c430b85f1",
+    "family": "MUTATE",
+    "kind": "delegation",
+    "macro_authority": {
+      "compiler_endpoints": {
+        "expansion": {
+          "address": {
+            "column": 1,
+            "domain": "native",
+            "line": 82,
+            "offset": 3969,
+            "source": "source/native/CGC/src/cgc_pool.c",
+            "source_bytes": 5135,
+            "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+            "token_bytes": 6,
+            "token_hex": "4d5554415445",
+            "token_text": "MUTATE"
+          },
+          "raw_location": {
+            "col": 1,
+            "file": "/Users/Shared/Elpis_Harness_DEV/Elpis_RecurrentOwner_R5/source/native/CGC/src/cgc_pool.c",
+            "includedFrom": {
+              "file": "/Users/Shared/Elpis_Harness_DEV/Elpis_RecurrentOwner_R5/source/native/runtime/cognitive_transaction/src/pool_image.c"
+            },
+            "line": 82,
+            "offset": 3969,
+            "tokLen": 6
+          },
+          "status": "ENDPOINT_AUTHENTICATED"
+        },
+        "spelling": {
+          "address": null,
+          "raw_location": {
+            "col": 1,
+            "file": "<scratch space>",
+            "line": 56,
+            "offset": 1512,
+            "tokLen": 9
+          },
+          "status": "NON_FILE_LOCATION"
+        }
+      },
+      "compiler_signature": {
+        "qualType": "cgr_status (cgp_pool *, const cgp_handle *)"
+      },
+      "family": "MUTATE",
+      "invocation": {
+        "address": {
+          "column": 1,
+          "line": 82,
+          "offset": 3969,
+          "source": "source/native/CGC/src/cgc_pool.c",
+          "source_bytes": 5135,
+          "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+          "token_bytes": 6
+        },
+        "family": "MUTATE",
+        "partition": 17,
+        "source_line": "MUTATE(abort)"
+      },
+      "macro_chain_authority": "PENDING",
+      "macro_definition": {
+        "column": 1,
+        "line": 75,
+        "offset": 3711,
+        "source": "source/native/CGC/src/cgc_pool.c",
+        "source_bytes": 5135,
+        "source_sha256": "e7e2c25511579b1dcc44b526bccc0aad5b05e18e04c59b02a87c26134c0a938a",
+        "token_bytes": 153
+      },
+      "macro_definition_sha256": "550573e2f07b1224ac38150368f6b3775e551fd2562ab952cad8d05efa925738",
+      "name": "cgp_abort",
+      "object": "pool_image.o",
+      "ordinal": 6914,
+      "partition": 17,
+      "provenance_status": "INVOCATION_AUTHENTICATED",
+      "translation_unit": "source/native/runtime/cognitive_transaction/src/pool_image.c"
+    },
+    "source": "772575c74f2ad2bbd96491753382283cc8058250d96ef838b49af80e8fe51d6c",
+    "source_name": "cgp_abort",
+    "target": "67d2138ebb457e5e3c43f515aa00d9c26b14ed8eae497aa3ba8b89a093453dd3",
+    "target_name": "cgr_abort"
+  },
+  {
+    "authority_sha256": "b88c2b29fef18c54a9049ba8d356847ceda2e0d311a1a9f6af0209de7ce8fe71",
+    "evidence_class": "source_derived",
+    "evidence_id": "de591ceeca20cd5f2a74253a9eea1f084430cb53f17de962a0cf03185d31e595",
+    "family": "SORT_IMPL",
+    "kind": "helper",
+    "macro_authority": {
+      "compiler_endpoints": {
+        "expansion": {
+          "address": null,
+          "raw_location": {
+            "col": 1,
+            "isMacroArgExpansion": true,
+            "offset": 923,
+            "tokLen": 9
+          },
+          "status": "LOCATION_ABBREVIATED"
+        },
+        "spelling": {
+          "address": {
+            "column": 11,
+            "domain": "native",
+            "line": 21,
+            "offset": 933,
+            "source": "source/native/runtime/reusable_scheduler.c",
+            "source_bytes": 8439,
+            "source_sha256": "21d7bbe59b71bab8e1bf927d7cc55f497ce7ee315b0f8d69f5f5716e314c8629",
+            "token_bytes": 12,
+            "token_hex": "736f72745f68616e646c6573",
+            "token_text": "sort_handles"
+          },
+          "raw_location": {
+            "col": 11,
+            "file": "/Users/Shared/Elpis_Harness_DEV/Elpis_RecurrentOwner_R5/source/native/runtime/reusable_scheduler.c",
+            "line": 21,
+            "offset": 933,
+            "tokLen": 12
+          },
+          "status": "ENDPOINT_AUTHENTICATED"
+        }
+      },
+      "compiler_signature": {
+        "qualType": "void (gds_handle *, uint32_t)"
+      },
+      "family": "SORT_IMPL",
+      "invocation": {
+        "address": {
+          "column": 1,
+          "line": 21,
+          "offset": 923,
+          "source": "source/native/runtime/reusable_scheduler.c",
+          "source_bytes": 8439,
+          "source_sha256": "21d7bbe59b71bab8e1bf927d7cc55f497ce7ee315b0f8d69f5f5716e314c8629",
+          "token_bytes": 9
+        },
+        "family": "SORT_IMPL",
+        "partition": 19,
+        "source_line": "SORT_IMPL(sort_handles,gds_handle,vertex)"
+      },
+      "macro_chain_authority": "PENDING",
+      "macro_definition": {
+        "column": 1,
+        "line": 10,
+        "offset": 424,
+        "source": "source/native/runtime/reusable_scheduler.c",
+        "source_bytes": 8439,
+        "source_sha256": "21d7bbe59b71bab8e1bf927d7cc55f497ce7ee315b0f8d69f5f5716e314c8629",
+        "token_bytes": 499
+      },
+      "macro_definition_sha256": "40e74c403329d014e36024457f8b3d52693638ea57ee8a793bf373a58efa7a44",
+      "name": "sort_handles",
+      "object": "reusable_scheduler.o",
+      "ordinal": 9657,
+      "partition": 19,
+      "provenance_status": "INVOCATION_AUTHENTICATED",
+      "translation_unit": "source/native/runtime/reusable_scheduler.c"
+    },
+    "source": "5d670fa0ad7eb9b7af5d9eedfbfcbc0ef3c7c8cdad864bd9eeb220f8dc392dd7",
+    "source_name": "sort_handles",
+    "target": "cc4b2ff2764f1d4b81eddc8df1d692708003482128b097d37c3b9e682f2ff446",
+    "target_name": "sort_handles_sift"
+  },
+  {
+    "authority_sha256": "b88c2b29fef18c54a9049ba8d356847ceda2e0d311a1a9f6af0209de7ce8fe71",
+    "evidence_class": "source_derived",
+    "evidence_id": "839269e7125a4de15a01b65e3dbebf2049c7fb41cbb0616dae54a2c09f7718d2",
+    "family": "SORT_IMPL",
+    "kind": "helper",
+    "macro_authority": {
+      "compiler_endpoints": {
+        "expansion": {
+          "address": null,
+          "raw_location": {
+            "col": 1,
+            "isMacroArgExpansion": true,
+            "offset": 965,
+            "tokLen": 9
+          },
+          "status": "LOCATION_ABBREVIATED"
+        },
+        "spelling": {
+          "address": {
+            "column": 11,
+            "domain": "native",
+            "line": 22,
+            "offset": 975,
+            "source": "source/native/runtime/reusable_scheduler.c",
+            "source_bytes": 8439,
+            "source_sha256": "21d7bbe59b71bab8e1bf927d7cc55f497ce7ee315b0f8d69f5f5716e314c8629",
+            "token_bytes": 10,
+            "token_hex": "736f72745f6564676573",
+            "token_text": "sort_edges"
+          },
+          "raw_location": {
+            "col": 11,
+            "file": "/Users/Shared/Elpis_Harness_DEV/Elpis_RecurrentOwner_R5/source/native/runtime/reusable_scheduler.c",
+            "line": 22,
+            "offset": 975,
+            "tokLen": 10
+          },
+          "status": "ENDPOINT_AUTHENTICATED"
+        }
+      },
+      "compiler_signature": {
+        "qualType": "void (edge *, uint32_t)"
+      },
+      "family": "SORT_IMPL",
+      "invocation": {
+        "address": {
+          "column": 1,
+          "line": 22,
+          "offset": 965,
+          "source": "source/native/runtime/reusable_scheduler.c",
+          "source_bytes": 8439,
+          "source_sha256": "21d7bbe59b71bab8e1bf927d7cc55f497ce7ee315b0f8d69f5f5716e314c8629",
+          "token_bytes": 9
+        },
+        "family": "SORT_IMPL",
+        "partition": 19,
+        "source_line": "SORT_IMPL(sort_edges,edge,id)"
+      },
+      "macro_chain_authority": "PENDING",
+      "macro_definition": {
+        "column": 1,
+        "line": 10,
+        "offset": 424,
+        "source": "source/native/runtime/reusable_scheduler.c",
+        "source_bytes": 8439,
+        "source_sha256": "21d7bbe59b71bab8e1bf927d7cc55f497ce7ee315b0f8d69f5f5716e314c8629",
+        "token_bytes": 499
+      },
+      "macro_definition_sha256": "40e74c403329d014e36024457f8b3d52693638ea57ee8a793bf373a58efa7a44",
+      "name": "sort_edges",
+      "object": "reusable_scheduler.o",
+      "ordinal": 9851,
+      "partition": 19,
+      "provenance_status": "INVOCATION_AUTHENTICATED",
+      "translation_unit": "source/native/runtime/reusable_scheduler.c"
+    },
+    "source": "4fad7737a975b97629c4964b52ea987a954f40a1460c606c50a9f00a4cf2dfa6",
+    "source_name": "sort_edges",
+    "target": "1eb1bee12489c747e5544ebdaf2721fcabaf3a76e19d8b447f0a1185895a6aaa",
+    "target_name": "sort_edges_sift"
+  }
+]
