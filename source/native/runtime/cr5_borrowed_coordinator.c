@@ -23,6 +23,17 @@ typedef struct {
     tb_source sources[256];
 } tb_ledger;
 
+/* Select the complete HARP batch ABI before transitive addressing includes. */
+#include "harp/harp_batch_direct.h"
+#include "harp/harp_address.c"
+#include "harp/harp_authority.c"
+#include "harp/harp_retirement.c"
+
+#include "recurrent/recurrent_plane.h"
+
+_Static_assert(sizeof(rp_plane)==76048u,
+               "recurrent plane ABI");
+
 struct ct_runtime {
     ct_cell_overlay cell_overlay;
     ct_enrollment_overlay enrollment_overlay;
@@ -43,6 +54,8 @@ struct ct_runtime {
     size_t context_component_ceiling;
     size_t context_peak_component;
     size_t context_turn_bytes;
+    hau_state harp_authority;
+    rp_plane recurrent;
 };
 int ct_budget_open(const ct_runtime*r){return r&&r->ledger.open;}
 int ct_budget_start(ct_runtime*r,const ct_turn_budget*limit){
@@ -2949,6 +2962,9 @@ int ct_context_publish_owned(
     const void *bytes,
     size_t length)
 {
+    if(r && r->harp_authority.active)
+        return CT_AUTHORITY;
+
     gdc_stats s;
     size_t live,backing,metadata,cost,required;
     int rc;
@@ -3010,6 +3026,9 @@ int ct_context_remove_owned(
     uint64_t expected_revision,
     uint32_t page)
 {
+    if(r && r->harp_authority.active)
+        return CT_AUTHORITY;
+
     gdc_stats s;
     int rc=ct_context_guard(r,expected);
     if(rc)return rc;
@@ -3072,7 +3091,7 @@ int ct_context_copy_owned(
  * entire admitted batch.
  */
 
-int ct_context_apply_owned(
+static int ct_context_apply_owned_internal(
     ct_runtime *r,
     const eve_coordinate *expected,
     uint64_t expected_revision,
@@ -3312,3 +3331,264 @@ int gm_owner_charge_selector_predictions(
 }
 
 #include "../FuryanLocusOracle/src/furyan_owner.inc"
+
+
+/*
+ * Internal HARP owner boundary.
+ *
+ * The expected coordinate is authenticated against
+ * the existing coordinator before any synchronization.
+ * No external coordinate becomes authoritative.
+ */
+
+int ct_harp_owner_sample(
+    ct_runtime *r,
+    const eve_coordinate *expected,
+    hau_snapshot *out)
+{
+    if(!r || !expected || !out)
+        return CT_INVALID;
+
+    int rc=ct_context_guard(r,expected);
+    if(rc)return rc;
+
+    eve_coordinate actual;
+    rc=ct_coordinate(r,&actual);
+    if(rc)return rc;
+
+    gdc_stats stats;
+    rc=gdc_inspect(r->context_directory,&stats);
+    if(rc)return rc;
+
+    /*
+     * Stage synchronization and snapshot generation
+     * together. Refusal conserves both owner state
+     * and caller output.
+     */
+    hau_state next=r->harp_authority;
+    hau_snapshot snapshot;
+
+    rc=hau_synchronize(
+        &next,&actual,stats.revision);
+
+    if(rc)return rc;
+
+    rc=hau_sample(
+        &next,&actual,stats.revision,&snapshot);
+
+    if(rc)return rc;
+
+    rc=tb_charge(
+        r,(ct_turn_budget){.v={[TB_READS]=1}});
+
+    if(rc)return rc;
+
+    r->harp_authority=next;
+    *out=snapshot;
+
+    return 0;
+}
+
+
+/*
+ * Public generic context mutation entry point.
+ *
+ * While HARP is active, only an authenticated
+ * internal HARP operation may use the underlying
+ * metered publication mechanism.
+ */
+int ct_context_apply_owned(
+    ct_runtime *r,
+    const eve_coordinate *expected,
+    uint64_t expected_revision,
+    const gdc_owned_change *changes,
+    size_t count)
+{
+    if(r && r->harp_authority.active)
+        return CT_AUTHORITY;
+
+    return ct_context_apply_owned_internal(
+        r,expected,expected_revision,
+        changes,count);
+}
+
+/*
+ * Prepare activation from an empty physical directory.
+ *
+ * This helper is not an authority entry point.
+ * The enclosing coordinator must authenticate
+ * the coordinate and reserve operation fuel.
+ *
+ * No physical backing is allocated or published.
+ */
+static int ct_harp_prepare_activation(
+    const hau_state *state,
+    const eve_coordinate *actual,
+    const gdc_stats *stats,
+    uint32_t rolling,
+    hau_state *out)
+{
+    if(!state || !actual || !stats || !out ||
+       out==state)
+        return CT_INVALID;
+
+    if(state->active)
+        return CT_BUSY;
+
+    if(stats->page_bytes!=1024u ||
+       stats->resident_pages!=0u)
+        return CT_AUTHORITY;
+
+    if(!rolling || rolling>HA_MAX_SLOTS)
+        return CT_INVALID;
+
+    if(!actual->store_instance ||
+       !actual->session.instance)
+        return CT_AUTHORITY;
+
+    hau_state next=*state;
+
+    int rc=hau_initialize(
+        &next,actual,stats->revision,
+        0,rolling,0,0);
+
+    if(rc)return rc;
+
+    *out=next;
+
+    return 0;
+}
+
+/*
+ * Activate an empty HARP layout under the existing
+ * coordinator's authenticated context authority.
+ *
+ * The logical capacity is not a residency claim.
+ * Physical backing must subsequently be admitted
+ * through the owner-controlled provisioning path.
+ */
+int ct_harp_activate(
+    ct_runtime *r,
+    const eve_coordinate *expected,
+    uint32_t rolling)
+{
+    if(!r || !expected)
+        return CT_INVALID;
+
+    int rc=ct_context_guard(r,expected);
+    if(rc)return rc;
+
+    eve_coordinate actual;
+    rc=ct_coordinate(r,&actual);
+    if(rc)return rc;
+
+    gdc_stats stats;
+    rc=gdc_inspect(r->context_directory,&stats);
+    if(rc)return rc;
+
+    hau_state next;
+
+    rc=ct_harp_prepare_activation(
+        &r->harp_authority,
+        &actual,&stats,rolling,&next);
+
+    if(rc)return rc;
+
+    /*
+     * Reuse the existing operation ledger.
+     * Activation has no context payload charge.
+     */
+    rc=tb_charge(
+        r,(ct_turn_budget){.v={[TB_READS]=1}});
+
+    if(rc)return rc;
+
+    r->harp_authority=next;
+
+    return 0;
+}
+
+#include "harp/harp_page.c"
+
+#include "harp/harp_packing.c"
+
+#include "harp/harp_ingress_exec.c"
+
+#include "harp/harp_coordinator_ingress.inc"
+
+/* Authenticated bounded HARP consumption. */
+#include "harp/harp_batch_exec.c"
+#include "harp/harp_coordinator_consume.inc"
+
+/*
+ * Seal the currently published sequential prefix.
+ *
+ * The existing RuntimeCore owner serializes the
+ * transition. No backing bytes are moved, allocated,
+ * or published by this operation.
+ */
+int ct_harp_seal(
+    ct_runtime *r,
+    const eve_coordinate *expected,
+    const hau_snapshot *snapshot,
+    uint32_t pinned)
+{
+    if(!r || !expected || !snapshot)
+        return CT_INVALID;
+
+    int rc=ct_context_guard(r,expected);
+    if(rc)return rc;
+
+    eve_coordinate actual;
+
+    rc=ct_coordinate(r,&actual);
+    if(rc)return rc;
+
+    gdc_stats stats;
+
+    rc=gdc_inspect(
+        r->context_directory,&stats);
+    if(rc)return rc;
+
+    if(stats.page_bytes!=1024u)
+        return CT_INVARIANT;
+
+    hau_state before=r->harp_authority;
+
+    rc=hau_synchronize(
+        &before,&actual,stats.revision);
+    if(rc)return rc;
+
+    hau_state next;
+
+    rc=hau_prepare_seal(
+        &before,&actual,stats.revision,
+        snapshot,pinned,&next);
+    if(rc)return rc;
+
+    /*
+     * A non-evicted construction must occupy
+     * exactly the contiguous physical prefix.
+     * This is a constant-time census check.
+     */
+    const uint64_t required=
+        ((uint64_t)pinned+27u)/28u;
+
+    if(stats.resident_pages!=required)
+        return CT_INVARIANT;
+
+    /*
+     * Charge the authenticated descriptor
+     * transition through the existing ledger.
+     * No context byte-copy charge is required.
+     */
+    rc=ct_context_charge(r,0);
+    if(rc)return rc;
+
+    r->harp_authority=next;
+
+    return 0;
+}
+
+
+#include "harp/harp_coordinator_retirement.inc"
