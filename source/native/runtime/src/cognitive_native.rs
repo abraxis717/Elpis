@@ -23224,6 +23224,1113 @@ let initial=core.cognitive_coordinate().unwrap();
         println!("HARP_AUTHENTICATED_INGRESS=PASS");
     }
 
+
+
+    #[test]
+    fn harp_authenticated_prediction_r5d3() {
+        fn owner(nonce:u8,extra:u64)->Core{
+            let mut core=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[nonce;32],
+                operator_label:[1;32],
+                runtime_label:[2;32]
+            }).unwrap();
+
+            core.open().unwrap();
+
+            let _=source(&mut core);
+
+            let plan=core.cognitive_residency_plan(
+                16,16,32
+            ).unwrap();
+
+            let ceiling=plan.total_bytes
+                .checked_add(extra).unwrap();
+
+            assert!(ceiling<=RESIDENCY_MAX_BYTES);
+
+            core.cognitive_attach_resident(
+                16,16,32,
+                ResidencyTier::Warm,
+                ResidencyDomain::Ram,
+                ceiling
+            ).unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            core
+        }
+
+
+
+
+
+        use std::mem::{align_of,offset_of,size_of};
+        use super::harp_native_ffi::ObservationLocus as L;
+
+        assert_eq!(size_of::<L>(),16);
+        assert_eq!(align_of::<L>(),8);
+        assert_eq!(offset_of!(L,address),0);
+        assert_eq!(offset_of!(L,lane),8);
+        assert_eq!(offset_of!(L,cell),12);
+
+        println!("R5D3_SEED_LOCUS_ABI=PASS");
+
+        let mut a=owner(211,2*1024*1024);
+        let ca=a.cognitive_coordinate().unwrap();
+
+        a.cognitive_harp_activate(&ca,32).unwrap();
+
+        let old=a.cognitive_harp_sample(&ca).unwrap();
+
+        let mut tokens=[0u16;96];
+
+        tokens[0..32].fill(3);
+        tokens[32..64].fill(7);
+        tokens[64..96].fill(11);
+
+        a.cognitive_harp_append(
+            &ca,&old,&tokens
+        ).unwrap();
+
+        a.cognitive_turn_end().unwrap();
+
+        let l0=L{address:0,lane:0,cell:0};
+        let l2=L{address:32,lane:2,cell:0};
+        let l5=L{address:64,lane:5,cell:0};
+
+        // Seed all three bindings independently.
+        // Separate turns avoid conflating the
+        // seed tariff with multi-anchor admission.
+        for locus in [l0,l2,l5] {
+            a.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let ca=a.cognitive_coordinate().unwrap();
+            let snap=a.cognitive_harp_sample(&ca).unwrap();
+
+            let m=a.cognitive_harp_observe_one(
+                &ca,&snap,
+                locus.address,
+                locus.lane,
+                locus.cell,
+                1.0
+            ).unwrap();
+
+            assert_eq!(m.eligible,1u16<<locus.lane);
+            assert_eq!(m.numerical_reads,1);
+
+            a.cognitive_turn_end().unwrap();
+        }
+
+        println!("R5D3_SEED_AUTHENTICATED_SEEDS=3");
+
+        let directory=a.cognitive_context_inspect().unwrap();
+
+        // Bilateral and triangular transactions.
+        // Use exact compute admission in each turn.
+        for (loci,mask) in [
+            (&[l0,l2][..],0x005u16),
+            (&[l0,l2,l5][..],0x025u16),
+        ] {
+            let count=loci.len();
+
+            let mut budget=read_budget();
+
+            budget.0[2]=1;
+            budget.0[3]=(count*60) as u64;
+            budget.0[4]=50;
+
+            a.cognitive_turn_start(&budget).unwrap();
+
+            let ca=a.cognitive_coordinate().unwrap();
+            let snap=a.cognitive_harp_sample(&ca).unwrap();
+            let before=a.cognitive_usage().unwrap();
+
+            let result=a.cognitive_harp_observe_many(
+                &ca,&snap,loci,1.0
+            );
+
+            println!(
+                "R5D3_SEED_DIRECT_COUNT={} RESULT={:?}",
+                count,result
+            );
+
+            let m=result.unwrap();
+
+            assert_eq!(m.eligible,mask);
+            assert_eq!(m.reinforced,1);
+            assert_eq!(m.numerical_reads,count as u32);
+            assert_eq!(m.binding_reads,count as u32);
+
+            let after=a.cognitive_usage().unwrap();
+
+            assert_eq!(after.0[2]-before.0[2],1);
+            assert_eq!(
+                after.0[3]-before.0[3],
+                (count*60) as u64
+            );
+            assert_eq!(after.0[4]-before.0[4],50);
+            assert!(after.0[5]>before.0[5]);
+
+            println!(
+                "R5D3_SEED_ADMISSION_COUNT={} DELTA={:?}",
+                count,
+                std::array::from_fn::<_,12,_>(
+                    |i|after.0[i]-before.0[i]
+                )
+            );
+
+            assert_eq!(
+                a.cognitive_harp_observe_many(
+                    &ca,&snap,loci,1.0
+                ),
+                Err(308)
+            );
+
+            assert_eq!(
+                a.cognitive_usage().unwrap().0,
+                after.0
+            );
+
+            assert_eq!(
+                a.cognitive_context_inspect().unwrap(),
+                directory
+            );
+
+            a.cognitive_turn_end().unwrap();
+        }
+
+        println!("R5D3_SEED_DIRECT_BILATERAL=PASS");
+        println!("R5D3_SEED_DIRECT_TRIANGULAR=PASS");
+
+        use super::harp_native_ffi::{
+            PredictionQuery as P,
+            PredictionCandidate,
+            PredictionCandidates,
+            PredictionResult,
+        };
+
+        assert_eq!(size_of::<P>(),14);
+        assert_eq!(size_of::<PredictionCandidate>(),24);
+        assert_eq!(size_of::<PredictionCandidates>(),800);
+        assert_eq!(size_of::<PredictionResult>(),816);
+        assert_eq!(align_of::<PredictionResult>(),8);
+
+        println!("R5D3_TYPED_ABI=PASS");
+
+        let query=P{
+            observed:0x005,
+            address:[0;12],
+        };
+
+        let mut budget=read_budget();
+
+        budget.0[2]=2;
+        budget.0[3]=240;
+        budget.0[4]=200;
+        budget.0[5]=1;
+
+        a.cognitive_turn_start(&budget).unwrap();
+
+        let ca=a.cognitive_coordinate().unwrap();
+        let snap=a.cognitive_harp_sample(&ca).unwrap();
+
+        let before=a.cognitive_usage().unwrap();
+
+        let first=a.cognitive_harp_predict(
+            &ca,&snap,&query
+        ).unwrap();
+
+        let after=a.cognitive_usage().unwrap();
+
+        let expected=[
+            0u64,0,1,120,100,0,0,0,0,0,0,0
+        ];
+
+        assert_eq!(
+            std::array::from_fn::<_,12,_>(
+                |i|after.0[i]-before.0[i]
+            ),
+            expected
+        );
+
+        assert_eq!(first.observed,0x005);
+        assert_eq!(first.eligible,0x005);
+        assert_eq!(first.numerical_reads,2);
+        assert_eq!(first.binding_reads,2);
+
+        let c=&first.candidates;
+
+        assert_eq!(c.disposition,0);
+        assert!(c.count>0 && c.count<=32);
+        assert!(c.examined<=36);
+        assert!(c.resolved<=c.examined);
+        assert!(c.unique<=c.resolved);
+        assert_eq!(c.reserved,0);
+
+        let candidates=&c.candidate[..c.count as usize];
+
+        for item in candidates {
+            assert!(item.bilateral.is_finite());
+            assert!(item.triangular.is_finite());
+            assert!(item.bilateral>=0.0);
+            assert!(item.triangular>=0.0);
+
+            assert_eq!(item.bilateral_lanes & 0x005,0);
+            assert_eq!(item.triangular_lanes & 0x005,0);
+
+            println!(
+                "R5D3_CANDIDATE={:?} B_BITS={:08x} T_BITS={:08x}",
+                item,
+                item.bilateral.to_bits(),
+                item.triangular.to_bits()
+            );
+        }
+
+        // The third vertex of the reinforced triangle
+        // has a distinct authenticated HARP binding.
+        assert!(
+            candidates.iter().any(|item|
+                item.address==64 &&
+                item.triangular>0.0 &&
+                item.triangular_lanes & 0x020 != 0
+            ),
+            "expected triangular destination absent"
+        );
+
+        println!("R5D3_TRIANGULAR_DESTINATION=PASS");
+
+        let second=a.cognitive_harp_predict(
+            &ca,&snap,&query
+        ).unwrap();
+
+        assert_eq!(first,second);
+
+        for (x,y) in first.candidates.candidate.iter()
+            .zip(second.candidates.candidate.iter())
+        {
+            assert_eq!(
+                x.bilateral.to_bits(),
+                y.bilateral.to_bits()
+            );
+
+            assert_eq!(
+                x.triangular.to_bits(),
+                y.triangular.to_bits()
+            );
+        }
+
+        let after_second=a.cognitive_usage().unwrap();
+
+        assert_eq!(
+            std::array::from_fn::<_,12,_>(
+                |i|after_second.0[i]-after.0[i]
+            ),
+            expected
+        );
+
+        assert_eq!(
+            a.cognitive_harp_predict(&ca,&snap,&query),
+            Err(308)
+        );
+
+        assert_eq!(
+            a.cognitive_usage().unwrap().0,
+            after_second.0
+        );
+
+        assert_eq!(
+            a.cognitive_context_inspect().unwrap(),
+            directory
+        );
+
+        println!("R5D3_REPEATED_READOUT=PASS");
+        println!("R5D3_ZERO_PHYSICAL_READS=PASS");
+        println!("R5D3_EXACT_LEDGER_DELTA={:?}",expected);
+        println!("R5D3_EXHAUSTION_REFUSAL=PASS");
+
+        a.cognitive_turn_end().unwrap();
+
+        assert!(
+            a.cognitive_harp_predict(
+                &ca,&snap,&query
+            ).is_err()
+        );
+
+        println!("R5D3_CLOSED_TURN_REFUSAL=PASS");
+
+        for (index,required) in [
+            (2usize,1u64),
+            (3usize,120u64),
+            (4usize,100u64)
+        ] {
+            let mut budget=read_budget();
+
+            budget.0[index]=required-1;
+
+            a.cognitive_turn_start(&budget).unwrap();
+
+            let ca=a.cognitive_coordinate().unwrap();
+            let snap=a.cognitive_harp_sample(&ca).unwrap();
+
+            let before=a.cognitive_usage().unwrap();
+
+            assert_eq!(
+                a.cognitive_harp_predict(
+                    &ca,&snap,&query
+                ),
+                Err(308)
+            );
+
+            assert_eq!(
+                a.cognitive_usage().unwrap().0,
+                before.0
+            );
+
+            println!(
+                "R5D3_COMPUTE_SHORTFALL_DIM={} PASS",
+                index
+            );
+
+            a.cognitive_turn_end().unwrap();
+        }
+
+        a.cognitive_turn_start(&read_budget()).unwrap();
+
+        let ca=a.cognitive_coordinate().unwrap();
+        let snap=a.cognitive_harp_sample(&ca).unwrap();
+
+        let before=a.cognitive_usage().unwrap();
+
+        let invalid_mask=P{
+            observed:0x1000,
+            address:[0;12],
+        };
+
+        let mut invalid_cell=query;
+        invalid_cell.address[0]=60;
+
+        for bad in [invalid_mask,invalid_cell] {
+            assert!(
+                a.cognitive_harp_predict(
+                    &ca,&snap,&bad
+                ).is_err()
+            );
+
+            assert_eq!(
+                a.cognitive_usage().unwrap().0,
+                before.0
+            );
+        }
+
+        assert!(
+            a.cognitive_harp_predict(
+                &ca,&old,&query
+            ).is_err()
+        );
+
+        assert_eq!(
+            a.cognitive_usage().unwrap().0,
+            before.0
+        );
+
+        let mut b=owner(212,2*1024*1024);
+        let cb=b.cognitive_coordinate().unwrap();
+
+        b.cognitive_harp_activate(&cb,32).unwrap();
+
+        let foreign=b.cognitive_harp_sample(&cb).unwrap();
+
+        assert!(
+            a.cognitive_harp_predict(
+                &ca,&foreign,&query
+            ).is_err()
+        );
+
+        assert_eq!(
+            a.cognitive_usage().unwrap().0,
+            before.0
+        );
+
+        b.cognitive_turn_end().unwrap();
+        drop(b);
+
+        println!("R5D3_INVALID_QUERY_REFUSALS=2");
+        println!("R5D3_STALE_SNAPSHOT=PASS");
+        println!("R5D3_FOREIGN_SNAPSHOT=PASS");
+
+        a.cognitive_turn_end().unwrap();
+
+        // Empty observation has a bounded advisory
+        // result and performs no numerical reads.
+        a.cognitive_turn_start(&read_budget()).unwrap();
+
+        let ca=a.cognitive_coordinate().unwrap();
+        let snap=a.cognitive_harp_sample(&ca).unwrap();
+
+        let before=a.cognitive_usage().unwrap();
+
+        let empty=a.cognitive_harp_predict(
+            &ca,&snap,&P{
+                observed:0,
+                address:[255;12],
+            }
+        ).unwrap();
+
+        assert_eq!(empty.observed,0);
+        assert_eq!(empty.eligible,0);
+        assert_eq!(empty.numerical_reads,0);
+        assert_eq!(empty.binding_reads,0);
+        assert_eq!(empty.candidates.count,0);
+        assert_eq!(empty.candidates.disposition,1);
+
+        let after=a.cognitive_usage().unwrap();
+
+        assert_eq!(
+            std::array::from_fn::<_,12,_>(
+                |i|after.0[i]-before.0[i]
+            ),
+            [0u64,0,1,0,100,0,0,0,0,0,0,0]
+        );
+
+        println!("R5D3_EMPTY_OBSERVATION=PASS");
+
+        a.cognitive_turn_end().unwrap();
+
+        assert_eq!(
+            a.cognitive_context_inspect().unwrap(),
+            directory
+        );
+
+        println!("R5D3_DIRECTORY_CONSERVATION=PASS");
+        println!("R5D3_LIVE_OWNER_PREDICTION=PASS");
+    }
+
+    #[test]
+    fn harp_authenticated_multi_anchor_r5c3d2() {
+        fn owner(nonce:u8,extra:u64)->Core{
+            let mut core=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[nonce;32],
+                operator_label:[1;32],
+                runtime_label:[2;32]
+            }).unwrap();
+
+            core.open().unwrap();
+
+            let _=source(&mut core);
+
+            let plan=core.cognitive_residency_plan(
+                16,16,32
+            ).unwrap();
+
+            let ceiling=plan.total_bytes
+                .checked_add(extra).unwrap();
+
+            assert!(ceiling<=RESIDENCY_MAX_BYTES);
+
+            core.cognitive_attach_resident(
+                16,16,32,
+                ResidencyTier::Warm,
+                ResidencyDomain::Ram,
+                ceiling
+            ).unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            core
+        }
+
+
+
+
+
+        use std::mem::{align_of,offset_of,size_of};
+        use super::harp_native_ffi::ObservationLocus as L;
+
+        assert_eq!(size_of::<L>(),16);
+        assert_eq!(align_of::<L>(),8);
+        assert_eq!(offset_of!(L,address),0);
+        assert_eq!(offset_of!(L,lane),8);
+        assert_eq!(offset_of!(L,cell),12);
+
+        println!("R5C3D2_LOCUS_ABI=PASS");
+
+        let mut a=owner(211,2*1024*1024);
+        let ca=a.cognitive_coordinate().unwrap();
+
+        a.cognitive_harp_activate(&ca,32).unwrap();
+
+        let old=a.cognitive_harp_sample(&ca).unwrap();
+
+        let mut tokens=[0u16;96];
+
+        tokens[0..32].fill(3);
+        tokens[32..64].fill(7);
+        tokens[64..96].fill(11);
+
+        a.cognitive_harp_append(
+            &ca,&old,&tokens
+        ).unwrap();
+
+        a.cognitive_turn_end().unwrap();
+
+        let l0=L{address:0,lane:0,cell:0};
+        let l2=L{address:32,lane:2,cell:0};
+        let l5=L{address:64,lane:5,cell:0};
+
+        // Seed all three bindings independently.
+        // Separate turns avoid conflating the
+        // seed tariff with multi-anchor admission.
+        for locus in [l0,l2,l5] {
+            a.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let ca=a.cognitive_coordinate().unwrap();
+            let snap=a.cognitive_harp_sample(&ca).unwrap();
+
+            let m=a.cognitive_harp_observe_one(
+                &ca,&snap,
+                locus.address,
+                locus.lane,
+                locus.cell,
+                1.0
+            ).unwrap();
+
+            assert_eq!(m.eligible,1u16<<locus.lane);
+            assert_eq!(m.numerical_reads,1);
+
+            a.cognitive_turn_end().unwrap();
+        }
+
+        println!("R5C3D2_AUTHENTICATED_SEEDS=3");
+
+        let directory=a.cognitive_context_inspect().unwrap();
+
+        // Bilateral and triangular transactions.
+        // Use exact compute admission in each turn.
+        for (loci,mask) in [
+            (&[l0,l2][..],0x005u16),
+            (&[l0,l2,l5][..],0x025u16),
+        ] {
+            let count=loci.len();
+
+            let mut budget=read_budget();
+
+            budget.0[2]=1;
+            budget.0[3]=(count*60) as u64;
+            budget.0[4]=50;
+
+            a.cognitive_turn_start(&budget).unwrap();
+
+            let ca=a.cognitive_coordinate().unwrap();
+            let snap=a.cognitive_harp_sample(&ca).unwrap();
+            let before=a.cognitive_usage().unwrap();
+
+            let result=a.cognitive_harp_observe_many(
+                &ca,&snap,loci,1.0
+            );
+
+            println!(
+                "R5C3D2_DIRECT_COUNT={} RESULT={:?}",
+                count,result
+            );
+
+            let m=result.unwrap();
+
+            assert_eq!(m.eligible,mask);
+            assert_eq!(m.reinforced,1);
+            assert_eq!(m.numerical_reads,count as u32);
+            assert_eq!(m.binding_reads,count as u32);
+
+            let after=a.cognitive_usage().unwrap();
+
+            assert_eq!(after.0[2]-before.0[2],1);
+            assert_eq!(
+                after.0[3]-before.0[3],
+                (count*60) as u64
+            );
+            assert_eq!(after.0[4]-before.0[4],50);
+            assert!(after.0[5]>before.0[5]);
+
+            println!(
+                "R5C3D2_ADMISSION_COUNT={} DELTA={:?}",
+                count,
+                std::array::from_fn::<_,12,_>(
+                    |i|after.0[i]-before.0[i]
+                )
+            );
+
+            assert_eq!(
+                a.cognitive_harp_observe_many(
+                    &ca,&snap,loci,1.0
+                ),
+                Err(308)
+            );
+
+            assert_eq!(
+                a.cognitive_usage().unwrap().0,
+                after.0
+            );
+
+            assert_eq!(
+                a.cognitive_context_inspect().unwrap(),
+                directory
+            );
+
+            a.cognitive_turn_end().unwrap();
+        }
+
+        println!("R5C3D2_DIRECT_BILATERAL=PASS");
+        println!("R5C3D2_DIRECT_TRIANGULAR=PASS");
+
+        // Structural refusals must occur before
+        // any compute or physical read reservation.
+        a.cognitive_turn_start(&read_budget()).unwrap();
+
+        let ca=a.cognitive_coordinate().unwrap();
+        let snap=a.cognitive_harp_sample(&ca).unwrap();
+
+        let bad_lane=L{lane:12,..l2};
+        let bad_cell=L{cell:60,..l2};
+        let oversized=[l0;13];
+
+        for (loci,retain) in [
+            (&[][..],1.0f32),
+            (&oversized[..],1.0),
+            (&[l0,l0][..],1.0),
+            (&[l0,bad_lane][..],1.0),
+            (&[l0,bad_cell][..],1.0),
+            (&[l0,l2][..],0.25),
+            (&[l0,l2][..],f32::NAN),
+        ] {
+            let before=a.cognitive_usage().unwrap();
+
+            assert!(a.cognitive_harp_observe_many(
+                &ca,&snap,loci,retain
+            ).is_err());
+
+            assert_eq!(
+                a.cognitive_usage().unwrap().0,
+                before.0
+            );
+        }
+
+        a.cognitive_turn_end().unwrap();
+
+        println!("R5C3D2_STRUCTURAL_REFUSALS=7");
+
+        // Each insufficient compute dimension
+        // must independently refuse atomically.
+        for (index,required) in [
+            (2usize,1u64),
+            (3usize,180u64),
+            (4usize,50u64)
+        ] {
+            let mut budget=read_budget();
+            budget.0[index]=required-1;
+
+            a.cognitive_turn_start(&budget).unwrap();
+
+            let ca=a.cognitive_coordinate().unwrap();
+            let snap=a.cognitive_harp_sample(&ca).unwrap();
+            let before=a.cognitive_usage().unwrap();
+
+            assert_eq!(
+                a.cognitive_harp_observe_many(
+                    &ca,&snap,&[l0,l2,l5],1.0
+                ),
+                Err(308)
+            );
+
+            assert_eq!(
+                a.cognitive_usage().unwrap().0,
+                before.0
+            );
+
+            a.cognitive_turn_end().unwrap();
+        }
+
+        println!("R5C3D2_COMPUTE_SHORTFALLS=3");
+
+        // Refuse absent or mismatched supporting
+        // bindings. Accepted compute reservations
+        // remain charged, but no payload is read.
+        let absent=L{lane:4,..l2};
+        let mismatch=L{address:64,..l2};
+
+        for support in [absent,mismatch] {
+            a.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let ca=a.cognitive_coordinate().unwrap();
+            let snap=a.cognitive_harp_sample(&ca).unwrap();
+            let before=a.cognitive_usage().unwrap();
+
+            assert!(a.cognitive_harp_observe_many(
+                &ca,&snap,&[l0,support],1.0
+            ).is_err());
+
+            let after=a.cognitive_usage().unwrap();
+
+            assert_eq!(after.0[2]-before.0[2],1);
+            assert_eq!(after.0[3]-before.0[3],120);
+            assert_eq!(after.0[4]-before.0[4],50);
+            assert_eq!(after.0[5],before.0[5]);
+
+            a.cognitive_turn_end().unwrap();
+        }
+
+        println!("R5C3D2_SUPPORT_BINDING_REFUSALS=2");
+
+        // Stale snapshot cannot authorize
+        // a multi-anchor observation.
+        a.cognitive_turn_start(&read_budget()).unwrap();
+
+        let ca=a.cognitive_coordinate().unwrap();
+
+        assert!(a.cognitive_harp_observe_many(
+            &ca,&old,&[l0,l2],1.0
+        ).is_err());
+
+        a.cognitive_turn_end().unwrap();
+
+        println!("R5C3D2_STALE_SNAPSHOT=PASS");
+
+        // Repeated logical addresses across distinct
+        // anchors: establish exact supporting identity
+        // first, then compare physical read accounting.
+        let duplicate=L{address:0,lane:5,cell:1};
+
+        a.cognitive_turn_start(&read_budget()).unwrap();
+
+        let ca=a.cognitive_coordinate().unwrap();
+        let snap=a.cognitive_harp_sample(&ca).unwrap();
+
+        a.cognitive_harp_observe_one(
+            &ca,&snap,duplicate.address,
+            duplicate.lane,duplicate.cell,1.0
+        ).unwrap();
+
+        a.cognitive_turn_end().unwrap();
+
+        a.cognitive_turn_start(&read_budget()).unwrap();
+
+        let ca=a.cognitive_coordinate().unwrap();
+        let snap=a.cognitive_harp_sample(&ca).unwrap();
+        let before=a.cognitive_usage().unwrap();
+
+        let result=a.cognitive_harp_observe_many(
+            &ca,&snap,&[l0,duplicate],1.0
+        );
+
+        let after=a.cognitive_usage().unwrap();
+
+        println!(
+            "R5C3D2_DUPLICATE_ADDRESS_RESULT={:?}",
+            result
+        );
+
+        println!(
+            "R5C3D2_DUPLICATE_ADDRESS_READS={}",
+            after.0[5]-before.0[5]
+        );
+
+        // Duplicate-address behavior is reported,
+        // not assumed to be a supported batch mode.
+        if let Ok(m)=result {
+            assert_eq!(m.eligible,0x021);
+            assert_eq!(m.numerical_reads,2);
+        }
+
+        a.cognitive_turn_end().unwrap();
+
+        assert!(a.cognitive_harp_observe_many(
+            &ca,&snap,&[l0,l2],1.0
+        ).is_err());
+
+        assert_eq!(
+            a.cognitive_context_inspect().unwrap(),
+            directory
+        );
+
+        println!("R5C3D2_CLOSED_TURN_REFUSAL=PASS");
+        println!("R5C3D2_DIRECTORY_CONSERVATION=PASS");
+        println!("R5C3D2_SERIALIZED_OWNER=PASS");
+    }
+
+    #[test]
+    fn harp_serialized_observation_r5c3b() {
+
+        fn owner(nonce:u8,extra:u64)->Core{
+            let mut core=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[nonce;32],
+                operator_label:[1;32],
+                runtime_label:[2;32]
+            }).unwrap();
+
+            core.open().unwrap();
+
+            let _=source(&mut core);
+
+            let plan=core.cognitive_residency_plan(
+                16,16,32
+            ).unwrap();
+
+            let ceiling=plan.total_bytes
+                .checked_add(extra).unwrap();
+
+            assert!(ceiling<=RESIDENCY_MAX_BYTES);
+
+            core.cognitive_attach_resident(
+                16,16,32,
+                ResidencyTier::Warm,
+                ResidencyDomain::Ram,
+                ceiling
+            ).unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            core
+        }
+
+
+
+        use std::mem::{align_of,offset_of,size_of};
+        use super::harp_native_ffi::ObservationMetrics as M;
+
+        assert_eq!(size_of::<M>(),12);
+        assert_eq!(align_of::<M>(),4);
+        assert_eq!(offset_of!(M,eligible),0);
+        assert_eq!(offset_of!(M,reinforced),2);
+        assert_eq!(offset_of!(M,numerical_reads),4);
+        assert_eq!(offset_of!(M,binding_reads),8);
+
+        let mut a=owner(201,2*1024*1024);
+        let mut b=owner(202,2*1024*1024);
+
+        let ca=a.cognitive_coordinate().unwrap();
+        let cb=b.cognitive_coordinate().unwrap();
+
+        a.cognitive_harp_activate(&ca,32).unwrap();
+        b.cognitive_harp_activate(&cb,32).unwrap();
+
+        let old=a.cognitive_harp_sample(&ca).unwrap();
+        let sb=b.cognitive_harp_sample(&cb).unwrap();
+
+        let mut tokens=[3u16;64];
+        tokens[30]=15;
+        tokens[31]=14;
+
+        for token in &mut tokens[32..] {
+            *token=7;
+        }
+
+        a.cognitive_harp_append(
+            &ca,&old,&tokens
+        ).unwrap();
+
+        b.cognitive_harp_append(
+            &cb,&sb,&tokens
+        ).unwrap();
+
+        a.cognitive_turn_end().unwrap();
+        b.cognitive_turn_end().unwrap();
+
+        let budget=read_budget();
+
+        // Use the canonical read budget for this
+        // initial execution. If its recurrent
+        // dimensions are insufficient, report
+        // the refusal rather than bypassing them.
+
+        a.cognitive_turn_start(&budget).unwrap();
+
+        let ca=a.cognitive_coordinate().unwrap();
+        let cb=b.cognitive_coordinate().unwrap();
+
+        let current=a.cognitive_harp_sample(&ca).unwrap();
+
+        let directory=a.cognitive_context_inspect().unwrap();
+
+        let mut controls=0usize;
+
+        for (lane,cell,retain) in [
+            (12u32,0u32,1.0f32),
+            (0,60,1.0),
+            (0,0,0.25),
+            (0,0,f32::NAN),
+        ] {
+            let before=a.cognitive_usage().unwrap();
+
+            assert!(a.cognitive_harp_observe_one(
+                &ca,&current,32,lane,cell,retain
+            ).is_err());
+
+            assert_eq!(
+                a.cognitive_usage().unwrap().0,
+                before.0
+            );
+
+            controls+=1;
+        }
+
+        assert!(a.cognitive_harp_observe_one(
+            &cb,&current,32,0,0,1.0
+        ).is_err());
+
+        controls+=1;
+
+
+        // Qualify each independent compute dimension.
+        // Every failed reservation must conserve the
+        // complete ledger and context directory.
+
+        a.cognitive_turn_end().unwrap();
+
+        let tariff=[1u64,60u64,50u64];
+
+        for (index,required) in [
+            (2usize,tariff[0]),
+            (3usize,tariff[1]),
+            (4usize,tariff[2]),
+        ] {
+            let mut short=read_budget();
+
+            short.0[index]=required-1;
+
+            a.cognitive_turn_start(&short).unwrap();
+
+            let ca=a.cognitive_coordinate().unwrap();
+            let current=a.cognitive_harp_sample(&ca).unwrap();
+
+            let before=a.cognitive_usage().unwrap();
+            let directory_before=
+                a.cognitive_context_inspect().unwrap();
+
+            assert_eq!(
+                a.cognitive_harp_observe_one(
+                    &ca,&current,32,0,0,1.0
+                ),
+                Err(308)
+            );
+
+            assert_eq!(
+                a.cognitive_usage().unwrap().0,
+                before.0
+            );
+
+            assert_eq!(
+                a.cognitive_context_inspect().unwrap(),
+                directory_before
+            );
+
+            a.cognitive_turn_end().unwrap();
+
+            println!(
+                "R5C3BR3_SHORTFALL_DIMENSION_{}=PASS",
+                index
+            );
+        }
+
+        // Admit exactly one observation's compute
+        // reservation. Keep ordinary read allowance.
+
+        let mut exact=read_budget();
+
+        exact.0[2]=tariff[0];
+        exact.0[3]=tariff[1];
+        exact.0[4]=tariff[2];
+
+        a.cognitive_turn_start(&exact).unwrap();
+
+        let ca=a.cognitive_coordinate().unwrap();
+        let current=a.cognitive_harp_sample(&ca).unwrap();
+        let before=a.cognitive_usage().unwrap();
+
+        let first=a.cognitive_harp_observe_one(
+            &ca,&current,32,0,0,1.0
+        );
+
+        println!("R5C3B_FIRST_OBSERVATION={:?}",first);
+        println!("R5C3B_BUDGET_BEFORE={:?}",before.0);
+        println!(
+            "R5C3B_BUDGET_AFTER={:?}",
+            a.cognitive_usage().unwrap().0
+        );
+
+        let metrics=first.unwrap();
+
+        assert_eq!(metrics.eligible,1);
+        assert_eq!(metrics.reinforced,1);
+        assert!(metrics.numerical_reads>=1);
+        assert!(metrics.binding_reads>=1);
+
+        let after=a.cognitive_usage().unwrap();
+
+        assert_eq!(after.0[2]-before.0[2],1);
+        assert_eq!(after.0[3]-before.0[3],60);
+        assert_eq!(after.0[4]-before.0[4],50);
+        assert!(after.0[5]>before.0[5]);
+
+        println!("R5C3BR3_EXACT_COMPUTE_CHARGE=PASS");
+        println!(
+            "R5C3BR3_PHYSICAL_READ_CHARGE={}",
+            after.0[5]-before.0[5]
+        );
+
+        // The exact compute reservation is exhausted.
+        // A second observation must refuse atomically.
+
+        assert_eq!(
+            a.cognitive_harp_observe_one(
+                &ca,&current,32,0,0,1.0
+            ),
+            Err(308)
+        );
+
+        assert_eq!(
+            a.cognitive_usage().unwrap().0,
+            after.0
+        );
+
+        println!("R5C3BR3_EXHAUSTION_REFUSAL=PASS");
+        println!("R5C3BR3_OBSERVED_LANE=PASS");
+
+
+        println!("R5C3B_METRICS={:?}",metrics);
+
+        assert_eq!(
+            a.cognitive_context_inspect().unwrap(),
+            directory
+        );
+
+        a.cognitive_turn_end().unwrap();
+
+        assert!(a.cognitive_harp_observe_one(
+            &ca,&current,32,0,0,1.0
+        ).is_err());
+
+        controls+=1;
+
+        println!("R5C3B_DIRECT_OBSERVATIONS=1");
+        println!("R5C3B_REFUSAL_CONTROLS={}",controls);
+        println!("R5C3B_METRICS_ABI=PASS");
+        println!("R5C3B_DIRECTORY_CONSERVATION=PASS");
+        println!("R5C3B_SERIALIZED_EXECUTION=PASS");
+    }
+
     #[test]
     fn harp_authenticated_live_consumption() {
         fn owner(nonce:u8,extra:u64)->Core{
@@ -29675,6 +30782,97 @@ raw_refusals+=3;
     }
 
 
+
+    #[test]
+    fn recurrent_owner_session_replacement_r5b4d1() {
+        let mut core = Core::new(SessionTemplate {
+            capacity: 16,
+            nonce_seed: [179; 32],
+            operator_label: [1; 32],
+            runtime_label: [2; 32],
+        }).unwrap();
+
+        // Repeated session ownership must not retain
+        // a native owner, transaction or governor slot.
+        for _ in 0..8 {
+            assert!(!core.is_open());
+            assert!(core.cr5_prod.is_none());
+
+            assert!(
+                core.cognitive_residency_plan(
+                    16, 16, 32
+                ).is_err()
+            );
+
+            assert!(
+                core.cognitive_attach(
+                    16, 16, 32
+                ).is_err()
+            );
+
+            assert!(core.cr5_prod.is_none());
+
+            core.open().unwrap();
+
+            let _ = source(&mut core);
+
+            let plan = core.cognitive_residency_plan(
+                16, 16, 32
+            ).unwrap();
+
+            core.cognitive_attach_resident(
+                16, 16, 32,
+                ResidencyTier::Warm,
+                ResidencyDomain::Ram,
+                plan.total_bytes,
+            ).unwrap();
+
+            assert!(core.cr5_prod.is_some());
+
+            // Duplicate open and duplicate owner
+            // attachment must refuse without eviction.
+            assert!(core.open().is_err());
+
+            assert!(
+                core.cognitive_attach_resident(
+                    16, 16, 32,
+                    ResidencyTier::Warm,
+                    ResidencyDomain::Ram,
+                    plan.total_bytes,
+                ).is_err()
+            );
+
+            assert!(core.cr5_prod.is_some());
+            assert!(core.is_open());
+
+            let after = core.cognitive_residency_plan(
+                16, 16, 32
+            ).unwrap();
+
+            assert_eq!(
+                plan.total_bytes,
+                after.total_bytes
+            );
+
+            core.close();
+
+            assert!(!core.is_open());
+            assert!(core.cr5_prod.is_none());
+            assert!(core.governor_slot.is_none());
+            assert!(core.refinement_session.is_none());
+
+            // Repeated closure is idempotent.
+            core.close();
+
+            assert!(!core.is_open());
+            assert!(core.cr5_prod.is_none());
+        }
+
+        println!("SESSION_REPLACEMENT_CYCLES=8");
+        println!("CLOSED_OWNER_REFUSALS=16");
+        println!("DUPLICATE_AUTHORITY_REFUSALS=16");
+        println!("IDEMPOTENT_CLOSURES=8");
+    }
 
     #[test]
     fn recurrent_embedded_exact_residency_boundary_r4p1() {
@@ -39439,8 +40637,114 @@ mod harp_native_ffi {
         pub(super) windows: u32,
     }
 
+
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) struct PredictionQuery {
+        pub(super) observed: u16,
+        pub(super) address: [u8; 12],
+    }
+
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub(super) struct PredictionCandidate {
+        pub(super) address: u64,
+        pub(super) bilateral: f32,
+        pub(super) triangular: f32,
+        pub(super) bilateral_lanes: u16,
+        pub(super) triangular_lanes: u16,
+        pub(super) support: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub(super) struct PredictionCandidates {
+        pub(super) candidate: [PredictionCandidate; 32],
+        pub(super) count: u32,
+        pub(super) disposition: u32,
+        pub(super) examined: u32,
+        pub(super) resolved: u32,
+        pub(super) absent: u32,
+        pub(super) duplicates: u32,
+        pub(super) unique: u32,
+        pub(super) reserved: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub(super) struct PredictionResult {
+        pub(super) candidates: PredictionCandidates,
+        pub(super) observed: u16,
+        pub(super) eligible: u16,
+        pub(super) numerical_reads: u32,
+        pub(super) binding_reads: u32,
+    }
+
+    const _: () = {
+        use std::mem::{align_of, offset_of, size_of};
+
+        assert!(size_of::<PredictionQuery>() == 14);
+        assert!(align_of::<PredictionQuery>() == 2);
+        assert!(offset_of!(PredictionQuery, address) == 2);
+
+        assert!(size_of::<PredictionCandidate>() == 24);
+        assert!(align_of::<PredictionCandidate>() == 8);
+        assert!(offset_of!(PredictionCandidate, bilateral) == 8);
+        assert!(offset_of!(PredictionCandidate, triangular) == 12);
+        assert!(offset_of!(PredictionCandidate, bilateral_lanes) == 16);
+        assert!(offset_of!(PredictionCandidate, triangular_lanes) == 18);
+        assert!(offset_of!(PredictionCandidate, support) == 20);
+
+        assert!(size_of::<PredictionCandidates>() == 800);
+        assert!(offset_of!(PredictionCandidates, count) == 768);
+        assert!(offset_of!(PredictionCandidates, disposition) == 772);
+        assert!(offset_of!(PredictionCandidates, examined) == 776);
+        assert!(offset_of!(PredictionCandidates, resolved) == 780);
+        assert!(offset_of!(PredictionCandidates, absent) == 784);
+        assert!(offset_of!(PredictionCandidates, duplicates) == 788);
+        assert!(offset_of!(PredictionCandidates, unique) == 792);
+        assert!(offset_of!(PredictionCandidates, reserved) == 796);
+
+        assert!(size_of::<PredictionResult>() == 816);
+        assert!(align_of::<PredictionResult>() == 8);
+        assert!(offset_of!(PredictionResult, observed) == 800);
+        assert!(offset_of!(PredictionResult, eligible) == 802);
+        assert!(offset_of!(PredictionResult, numerical_reads) == 804);
+        assert!(offset_of!(PredictionResult, binding_reads) == 808);
+    };
+
     #[link(name = "cr5_production", kind = "static")]
     extern "C" {
+
+        pub(super) fn ct_harp_observe_many(
+            owner: *mut c_void,
+            expected: *const super::Coordinate,
+            snapshot: *const Snapshot,
+            loci: *const ObservationLocus,
+            count: usize,
+            retain: f32,
+            metrics: *mut ObservationMetrics,
+        ) -> i32;
+
+        pub(super) fn ct_harp_predict(
+
+            owner: *mut c_void,
+            expected: *const super::Coordinate,
+            snapshot: *const Snapshot,
+            query: *const PredictionQuery,
+            out: *mut PredictionResult,
+        ) -> i32;
+        pub(super) fn ct_harp_observe_one(
+            owner: *mut c_void,
+            expected: *const super::Coordinate,
+            snapshot: *const Snapshot,
+            address: u64,
+            lane: u32,
+            cell: u32,
+            retain: f32,
+            metrics: *mut ObservationMetrics,
+        ) -> i32;
+
         pub(super) fn ct_harp_consume(
             owner: *mut c_void,
             expected: *const super::Coordinate,
@@ -39454,6 +40758,23 @@ mod harp_native_ffi {
         ) -> i32;
     }
 
+
+    #[repr(C)]
+    #[derive(Debug,Clone,Copy,PartialEq,Eq)]
+    pub(super) struct ObservationLocus {
+        pub(super) address: u64,
+        pub(super) lane: u32,
+        pub(super) cell: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub(super) struct ObservationMetrics {
+        pub(super) eligible: u16,
+        pub(super) reinforced: u16,
+        pub(super) numerical_reads: u32,
+        pub(super) binding_reads: u32,
+    }
 
     #[repr(C, align(8))]
     pub(super) struct Snapshot {
@@ -39682,6 +41003,65 @@ impl Core {
 
 #[allow(dead_code)]
 impl Core {
+
+    #[allow(dead_code)]
+
+    #[allow(dead_code)]
+    fn cognitive_harp_observe_many(
+        &mut self,
+        coordinate: &Coordinate,
+        snapshot: &harp_native_ffi::Snapshot,
+        loci: &[harp_native_ffi::ObservationLocus],
+        retain: f32,
+    ) -> NativeResult<harp_native_ffi::ObservationMetrics> {
+        self.cognitive_call(|r, _| {
+            output(|metrics| unsafe {
+                harp_native_ffi::ct_harp_observe_many(
+                    r, coordinate, snapshot,
+                    loci.as_ptr(), loci.len(),
+                    retain, metrics
+                )
+            })
+        })
+    }
+
+
+    #[allow(dead_code)]
+    fn cognitive_harp_predict(
+        &mut self,
+        coordinate: &Coordinate,
+        snapshot: &harp_native_ffi::Snapshot,
+        query: &harp_native_ffi::PredictionQuery,
+    ) -> NativeResult<harp_native_ffi::PredictionResult> {
+        self.cognitive_call(|r, _| {
+            output(|result| unsafe {
+                harp_native_ffi::ct_harp_predict(
+                    r, coordinate, snapshot, query, result
+                )
+            })
+        })
+    }
+
+
+    fn cognitive_harp_observe_one(
+        &mut self,
+        coordinate: &Coordinate,
+        snapshot: &harp_native_ffi::Snapshot,
+        address: u64,
+        lane: u32,
+        cell: u32,
+        retain: f32,
+    ) -> NativeResult<harp_native_ffi::ObservationMetrics> {
+        self.cognitive_call(|r, _| {
+            output(|metrics| unsafe {
+                harp_native_ffi::ct_harp_observe_one(
+                    r, coordinate, snapshot,
+                    address, lane, cell, retain, metrics
+                )
+            })
+        })
+    }
+
     fn cognitive_harp_consume(
         &mut self,
         coordinate: &Coordinate,
@@ -39753,4 +41133,48 @@ impl Core {
         })
     }
 
+}
+
+
+#[cfg(test)]
+#[test]
+fn harp_prediction_native_linkage_r5d2() {
+    use std::mem::{align_of, size_of};
+    use std::ptr::{null, null_mut};
+
+    assert_eq!(
+        size_of::<harp_native_ffi::PredictionResult>(),
+        816
+    );
+
+    assert_eq!(
+        align_of::<harp_native_ffi::PredictionResult>(),
+        8
+    );
+
+    let mut sentinel = [0xa5a5a5a5a5a5a5a5u64; 102];
+    let before = sentinel;
+
+    let status = unsafe {
+        harp_native_ffi::ct_harp_predict(
+            null_mut(),
+            null(),
+            null(),
+            null(),
+            sentinel.as_mut_ptr().cast::<
+                harp_native_ffi::PredictionResult
+            >(),
+        )
+    };
+
+    assert_ne!(status, 0);
+    assert_eq!(sentinel, before);
+
+    println!(
+        "R5D2_NULL_OWNER_REFUSAL=PASS RC={}",
+        status
+    );
+
+    println!("R5D2_REFUSED_OUTPUT_CONSERVATION=816");
+    println!("R5D3R2_DIRECT_TYPED_LINKAGE=PASS");
 }

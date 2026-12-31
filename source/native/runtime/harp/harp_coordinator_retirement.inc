@@ -115,6 +115,16 @@ int ct_harp_retire_begin(
 
     if(rc)return rc;
 
+    /*
+     * Logical retirement immediately revokes
+     * recurrent access, independently of the
+     * remaining physical retirement suffix.
+     */
+    if(rl_prepare_retire(
+        &r->recurrent)!=RL_OK)
+        return CT_INVARIANT;
+
+
     rc=hrt_headroom(
         before.view.revision,
         stats.revision,
@@ -133,6 +143,7 @@ int ct_harp_retire_begin(
     if(rc)return rc;
 
     r->harp_authority=next;
+    rl_publish_retire(&r->recurrent);
 
     return 0;
 }
@@ -186,6 +197,9 @@ int ct_harp_retire_step(
         return CT_INVARIANT;
 
     hrt_plan plan;
+
+    if(r->recurrent.binding.active)
+        return CT_INVARIANT;
 
     rc=hrt_prepare(
         before,stats.revision,

@@ -51,8 +51,8 @@ int rb_view_status(
     return RB_OK;
 }
 
-int rb_activate(
-    rb_plane *p,
+int rb_prepare_activate(
+    const rb_plane *p,
     const ha_view *v
 ) {
     if (!p || !v)
@@ -81,17 +81,35 @@ int rb_activate(
     if (v->oldest || v->end || v->pinned)
         return RB_STATE;
 
+    return RB_OK;
+}
+
+/* Requires successful preparation under owner serialization. */
+void rb_publish_activate(
+    rb_plane *p,
+    const ha_view *v
+) {
     p->owner=v->owner;
     p->epoch++;
     p->revision_floor=v->revision;
     p->current=*v;
     p->active=1;
+}
 
+int rb_activate(
+    rb_plane *p,
+    const ha_view *v
+) {
+    int rc=rb_prepare_activate(p,v);
+    if(rc!=RB_OK)
+        return rc;
+
+    rb_publish_activate(p,v);
     return RB_OK;
 }
 
-int rb_sync(
-    rb_plane *p,
+int rb_prepare_sync(
+    const rb_plane *p,
     const ha_view *v
 ) {
     if (!p || !v)
@@ -147,13 +165,34 @@ int rb_sync(
             return RB_STATE;
     }
 
-    p->current=*v;
-    p->revision_floor=v->revision;
-
     return RB_OK;
 }
 
-int rb_retire(rb_plane *p) {
+/* No fallible work after physical publication. */
+void rb_publish_sync(
+    rb_plane *p,
+    const ha_view *v
+) {
+    if(v->revision==p->revision_floor)
+        return;
+
+    p->current=*v;
+    p->revision_floor=v->revision;
+}
+
+int rb_sync(
+    rb_plane *p,
+    const ha_view *v
+) {
+    int rc=rb_prepare_sync(p,v);
+    if(rc!=RB_OK)
+        return rc;
+
+    rb_publish_sync(p,v);
+    return RB_OK;
+}
+
+int rb_prepare_retire(const rb_plane *p) {
     if (!p)
         return RB_INVALID;
 
@@ -169,8 +208,21 @@ int rb_retire(rb_plane *p) {
      *
      * A subsequent activation advances epoch.
      */
-    p->active=0;
+    return RB_OK;
+}
 
+void rb_publish_retire(rb_plane *p)
+{
+    p->active=0;
+}
+
+int rb_retire(rb_plane *p)
+{
+    int rc=rb_prepare_retire(p);
+    if(rc!=RB_OK)
+        return rc;
+
+    rb_publish_retire(p);
     return RB_OK;
 }
 

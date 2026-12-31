@@ -2,6 +2,7 @@
 #define ELPIS_RECURRENT_TRANSACTION_PRIVATE_H
 
 #include "recurrent_observation_sparse.h"
+#include "recurrent_plane.h"
 #include <string.h>
 
 _Static_assert(
@@ -71,5 +72,24 @@ static inline void ros_restore(
         sizeof(*entry)
     );
 }
+
+/*
+ * RuntimeCore-private lifecycle transaction boundary.
+ * Preparation must precede all effectful publication.
+ * Publication is infallible under the same serialized
+ * owner transaction.
+ */
+int rl_prepare_activate(
+    const rp_plane *, const ha_view *);
+void rl_publish_activate(
+    rp_plane *, const ha_view *);
+
+int rl_prepare_sync(
+    const rp_plane *, const ha_view *);
+void rl_publish_sync(
+    rp_plane *, const ha_view *);
+
+int rl_prepare_retire(const rp_plane *);
+void rl_publish_retire(rp_plane *);
 
 #endif
