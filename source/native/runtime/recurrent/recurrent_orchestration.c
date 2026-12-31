@@ -237,64 +237,106 @@ static void rl_reset_fields(rp_plane *p)
     );
 }
 
+int rl_prepare_activate(
+    const rp_plane *p,
+    const ha_view *view
+) {
+    if(!p || !view)
+        return RL_INVALID;
+
+    if(p->binding.active)
+        return RL_STATE;
+
+    return rb_prepare_activate(
+        &p->binding,view
+    )==RB_OK ? RL_OK : RL_BINDING;
+}
+
+void rl_publish_activate(
+    rp_plane *p,
+    const ha_view *view
+) {
+    rb_publish_activate(&p->binding,view);
+    rl_reset_fields(p);
+}
+
 int rl_activate(
     rp_plane *p,
     const ha_view *view
 ) {
-    if (!p || !view)
+    int rc=rl_prepare_activate(p,view);
+    if(rc!=RL_OK)
+        return rc;
+
+    rl_publish_activate(p,view);
+    return RL_OK;
+}
+
+int rl_prepare_sync(
+    const rp_plane *p,
+    const ha_view *view
+) {
+    if(!p || !view)
         return RL_INVALID;
 
-    if (p->binding.active)
+    if(!p->binding.active)
         return RL_STATE;
 
-    int rc=rb_activate(
+    return rb_prepare_sync(
         &p->binding,view
-    );
+    )==RB_OK ? RL_OK : RL_BINDING;
+}
 
-    if (rc!=RB_OK)
-        return RL_BINDING;
-
-    rl_reset_fields(p);
-
-    return RL_OK;
+void rl_publish_sync(
+    rp_plane *p,
+    const ha_view *view
+) {
+    rb_publish_sync(&p->binding,view);
 }
 
 int rl_sync(
     rp_plane *p,
     const ha_view *view
 ) {
-    if (!p || !view)
+    int rc=rl_prepare_sync(p,view);
+    if(rc!=RL_OK)
+        return rc;
+
+    rl_publish_sync(p,view);
+    return RL_OK;
+}
+
+int rl_prepare_retire(const rp_plane *p)
+{
+    if(!p)
         return RL_INVALID;
 
-    if (!p->binding.active)
+    if(!p->binding.active)
         return RL_STATE;
 
-    return rb_sync(
-        &p->binding,view
-    )==RB_OK
-        ?RL_OK
-        :RL_BINDING;
+    return rb_prepare_retire(
+        &p->binding
+    )==RB_OK ? RL_OK : RL_BINDING;
+}
+
+void rl_publish_retire(rp_plane *p)
+{
+    rb_publish_retire(&p->binding);
+
+    /*
+     * Preserve binding owner, epoch and revision floor.
+     * Reset only the numerical and association state.
+     */
+    rl_reset_fields(p);
 }
 
 int rl_retire(rp_plane *p)
 {
-    if (!p)
-        return RL_INVALID;
+    int rc=rl_prepare_retire(p);
+    if(rc!=RL_OK)
+        return rc;
 
-    if (!p->binding.active)
-        return RL_STATE;
-
-    int rc=rb_retire(&p->binding);
-
-    if (rc!=RB_OK)
-        return RL_BINDING;
-
-    /*
-     * Preserve the binding plane's own
-     * retirement epoch and revision floor.
-     */
-    rl_reset_fields(p);
-
+    rl_publish_retire(p);
     return RL_OK;
 }
 

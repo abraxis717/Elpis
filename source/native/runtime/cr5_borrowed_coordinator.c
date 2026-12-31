@@ -30,7 +30,9 @@ typedef struct {
 #include "harp/harp_retirement.c"
 
 #include "recurrent/recurrent_plane.h"
+#include "recurrent/recurrent_transaction_private.h"
 
+#include "recurrent/recurrent_binding_private.h"
 _Static_assert(sizeof(rp_plane)==76048u,
                "recurrent plane ABI");
 
@@ -3498,12 +3500,21 @@ int ct_harp_activate(
      * Reuse the existing operation ledger.
      * Activation has no context payload charge.
      */
+    /*
+     * Recurrent preparation is read-only.
+     * Both planes publish after owner admission.
+     */
+    if(rl_prepare_activate(
+        &r->recurrent,&next.view)!=RL_OK)
+        return CT_INVARIANT;
+
     rc=tb_charge(
         r,(ct_turn_budget){.v={[TB_READS]=1}});
 
     if(rc)return rc;
 
     r->harp_authority=next;
+    rl_publish_activate(&r->recurrent,&next.view);
 
     return 0;
 }
@@ -3582,10 +3593,15 @@ int ct_harp_seal(
      * transition through the existing ledger.
      * No context byte-copy charge is required.
      */
+    if(rl_prepare_sync(
+        &r->recurrent,&next.view)!=RL_OK)
+        return CT_INVARIANT;
+
     rc=ct_context_charge(r,0);
     if(rc)return rc;
 
     r->harp_authority=next;
+    rl_publish_sync(&r->recurrent,&next.view);
 
     return 0;
 }

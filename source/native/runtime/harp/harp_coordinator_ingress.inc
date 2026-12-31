@@ -306,6 +306,15 @@ int ct_harp_append(
 
     hi_metrics metrics;
 
+    /*
+     * The authoritative successor was prepared
+     * before entering the physical executor.
+     * No recurrent validation may follow apply.
+     */
+    if(rl_prepare_sync(
+        &r->recurrent,&next.view)!=RL_OK)
+        return CT_INVARIANT;
+
     rc=hi_append_exec(
         &execution,
         &execution_view,
@@ -326,6 +335,7 @@ int ct_harp_append(
     next.view=execution_view;
 
     r->harp_authority=next;
+    rl_publish_sync(&r->recurrent,&next.view);
 
     *out=metrics;
 

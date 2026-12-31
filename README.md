@@ -81,3 +81,34 @@ Remaining work includes recurrent lifecycle coupling,
 authenticated observation, metered predictive consumption,
 H_ECS/nanoGPT binding, predictive utility qualification,
 integrated resource qualification and the Native Toolbox.
+
+## R5 native HARP and recurrent owner integration
+
+The preceding R4P1 section describes the historical inactive
+recurrent-plane release. R5 supersedes that execution status.
+
+RuntimeCore now couples the embedded recurrent plane to the
+HARP lifecycle, supports authenticated single- and multi-anchor
+observation, and exposes metered read-only associative prediction.
+
+Prediction constructs at most 32 resident logical candidates.
+Physical context materialization remains a separate metered
+operation. The recurrent plane remains 76,048 bytes, with twelve
+workspaces, thirty bilateral and twenty triangular associations.
+
+Darwin qualification includes the complete 82-test owner suite,
+60 live proper-rotation trajectories, 6,600 exact internal
+binary32 comparisons and 27,528 direct candidate-boundary cases.
+
+The direct candidate overflow boundary is qualified. Live-owner
+overflow, predictive H_ECS/nanoGPT integration and matched
+predictive utility remain outstanding.
+
+Final integrated native ASan/UBSan qualification passed all 82
+Rust owner tests with zero reported findings. Rust itself was not
+instrumented and leak detection was disabled. Hosted Linux
+qualification remains required. The Native Toolbox remains optional developer
+tooling. Workspace tooling publication is deferred.
+
+No autonomous persistent operational mutation or unbounded
+runtime growth is introduced by this release.
