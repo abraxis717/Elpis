@@ -1,0 +1,18 @@
+{
+  "identities": {
+    "bytes": 54152,
+    "sha256": "c5d4cd61a0795d15408bcd59e50fb0bb7a7ee985da89907bdbbdb180288eddcd"
+  },
+  "instances": {
+    "bytes": 198046,
+    "sha256": "2ac1b4eee161d81bda967bc6d17d6b33fde693375681ee8a8d856b77dd9f984b"
+  },
+  "ownership": {
+    "bytes": 45179,
+    "sha256": "8d137ca473438a4d5693c556eee5777963e7d9a70a582123e6f290ecb6b82cf0"
+  },
+  "units": {
+    "bytes": 842,
+    "sha256": "42d0142ab9b8d6b4cf178d9994ca75512cd80108dd53496c3ec9db4d69b3b695"
+  }
+}

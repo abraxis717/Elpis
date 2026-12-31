@@ -428,5 +428,43 @@ H_ECS/nanoGPT binding, predictive utility qualification,
 integrated resource qualification and the Native Toolbox.
 """
 
+
+
+# Native Toolbox: optional developer-side tooling.
+# No Lean dependency or regression execution in CI.
+# Production manifest and runtime build unchanged.
+
+TOOLBOX_EXTRA = {'source/native/toolbox/AdmissionClosureProofAudit.lean': '027054fb9a894955090994ad89cb65ed5df087c5b02fa7ee7ad7d364c701d136', 'source/native/toolbox/AggregateMain.lean': 'c690a4a7e8fbc7cb38a0697ce1c132b2264593aa9bd0aa25b80c047b2778d6ac', 'source/native/toolbox/AggregateProofAudit.lean': '0b61f8d40b62ae374dd2f0759c305c8b271ce39866cceebd459a1dbfb9a66ee0', 'source/native/toolbox/EndpointClosureProofAudit.lean': '8213c5dac1effadf21ca9fdda2757966d209ebc0b55e35f0be57b9e2a9bbac67', 'source/native/toolbox/Main.lean': '9c67696ef217fa13efb80a8d2376711b24742f69f18e2470a639175a78e85eed', 'source/native/toolbox/PhysicalMain.lean': 'ba0bbc6d7673d67e8488ecd5a347cf2a93f0a4f6011fce6231616e4153f09bc2', 'source/native/toolbox/PhysicalProofAudit.lean': '88b4c5295002ee697a74d6dda3214cf33bb029cd81c0b30eb4258149fe81ee87', 'source/native/toolbox/ProofAudit.lean': '381649ca97da093d6f2933c632b9b842f5bfecfb98c95464ec0df755e12e95f2', 'source/native/toolbox/QueryInvariantsProofAudit.lean': '78e2a8f24d0af3ed34675504acf9f49d52708a35e192eb2c27c65547aed968f9', 'source/native/toolbox/README.md': '4a3c4fa85a485660e4874b9baee899fa436d811ac918dd25de5883d07251f8b6', 'source/native/toolbox/ReconcileMain.lean': '958c2b56e5ceb0a61e8c6472da0f99edb5738f45082899914690fe7e3d4ff1cb', 'source/native/toolbox/ReconcileProofAudit.lean': '297ee454b6547919d9157da2c000a52e7fe18bf911f1aa46f6896879536f40e1', 'source/native/toolbox/RelationalMain.lean': '6abdf922eb4f2be509586fc8a4233306812f8c71262b153973afc6077934db89', 'source/native/toolbox/RelationalProofAudit.lean': '6f55e0e758a34d502c536be63e2b6f13faaf12c8e5cf01c4dda28ef53c03e1be', 'source/native/toolbox/Toolbox.lean': 'e23d2509dc7d78c7e974a709bd82f3d969dc8a6ca0b0398e7770a8d545c988ea', 'source/native/toolbox/Toolbox/Address.lean': '4f22143792fdff4e5972d4f104a988d9845873ebbe7d13818599b26f825d610a', 'source/native/toolbox/Toolbox/AdmissionClosure.lean': '0162f5659676de9069054745eb7ff5d8295cf4b749af733d214a8488d623dc94', 'source/native/toolbox/Toolbox/Aggregate.lean': '4e62dcd4d6c21c52ebb6280c1a07514a27a2dfa9f7f95542547501de958f2a04', 'source/native/toolbox/Toolbox/AggregateImport.lean': '76ed4e5da04b19b600c0c430f1cfe6bd7aac4a907f93b4fd6253957fb314b520', 'source/native/toolbox/Toolbox/Catalogue.lean': '3c46d26fd367cc71d4c045c1ed51bc50c12f7d1053a13049633e897cdb7609e7', 'source/native/toolbox/Toolbox/Diagnostic.lean': '0475c68c91973cfa1f43d9372920a74a97423d3a72550bd5e6a899d5d256b58b', 'source/native/toolbox/Toolbox/EndpointClosure.lean': '1a074024759dc097f667114825886d5b9ff704e2be0de36470b7f33a1b69171b', 'source/native/toolbox/Toolbox/Entity.lean': 'df8059037964f7c52c4e282f121517aba5d6354ed8ab777ea1dc0c5eb887a40b', 'source/native/toolbox/Toolbox/EvidenceAdmission.lean': '7458826230ae6bf432eecea299b35b5b10e38b6efdf0e5201dfd0573870cbfd0', 'source/native/toolbox/Toolbox/Import.lean': '20914ab5913339f972dcd714d6d668050a29197c23063035cd849b501284d382', 'source/native/toolbox/Toolbox/Physical.lean': 'bccfb75a093425353a5c14144e5426525d66615a9d92881f12d309fe0651dd72', 'source/native/toolbox/Toolbox/PhysicalQualification.lean': '556e0e7db7a15900e5b031512420071db3d94441f49a11ee0b8f7bfe766a2d5e', 'source/native/toolbox/Toolbox/Qualification.lean': 'a0a2da72136f520fcc2f13ec01b5bd119adb7f31c10b0aad19c953123fe55d87', 'source/native/toolbox/Toolbox/QueryInvariants.lean': '54b53e3286babae9a30620c0563f8441df3fea8c67c1dd668531feef4e8ced44', 'source/native/toolbox/Toolbox/Reconcile.lean': '926c386b0d4ad3eec216354c282f880640d1b24ff12e9d79dc4e8182f5ad77c2', 'source/native/toolbox/Toolbox/Relational.lean': 'ed87cf80ace830d3187146a14d8fec437abd613cec23d55a875816848dfc36ac', 'source/native/toolbox/Toolbox/RelationalImport.lean': '1d113a78fa5be846eeeeddf207effdc988997b144d54e0421037fef1ed91e93e', 'source/native/toolbox/Toolbox/RelationalInvariants.lean': 'ad26c714e5b1f183417cf21c8ab35173b0016f288c63715fae47a94e8f218a23', 'source/native/toolbox/Toolbox/Resolve.lean': '885cea42422b763b84d59fdb334d22d04c9ad3a3281012de4649494a99b2197d', 'source/native/toolbox/Toolbox/Traversal.lean': 'ec53e3b784cd97d444200e006ec3bd0b7168edcd4f6b04982beb079fb5fc46b2', 'source/native/toolbox/Toolbox/TraversalCapacity.lean': '03dd8b18930f5560731fe6058e316bdbe191316e4a8026f80bf9cb6579ab1928', 'source/native/toolbox/Toolbox/TraversalEquality.lean': '95924766f6e1ee3f21d11584376c168682ac3e44dfc9e5cd859c3b64f91f78e5', 'source/native/toolbox/Toolbox/TraversalMembership.lean': '495e203500308cf6e85070fb2fc581ca503b45d27750e936fd52c6d9cda913e6', 'source/native/toolbox/Toolbox/WalkInvariants.lean': 'f326119d31c27e97b209bda883723a1c3361c01d46549d566e60f46823b5a40e', 'source/native/toolbox/TraversalCapacityProofAudit.lean': '5eba13746d4b6d03e8f294ec2e3c5ec5d23d72e1647789ddd14144eedba82da9', 'source/native/toolbox/TraversalMain.lean': '04ba84b9f28f59dcd335ed1a0cc6b23796788806f7ec193edaa62dd880d90cd6', 'source/native/toolbox/TraversalMembershipProofAudit.lean': '471bbcd22bfcb422b1ed3e3fe0db2222d705ac5c2b0883eda14f272ea2060ba8', 'source/native/toolbox/TraversalProofAudit.lean': 'ab21a49c163d9be9a74849708425f33c4b721422169db6e9f32916af2e9a857e', 'source/native/toolbox/WalkInvariantsProofAudit.lean': 'c1a48c2c321ac58c4a0db19aeadadc3c5796eae25f80519bb81a0d8cece8e459', 'source/native/toolbox/fixtures/identities.tsv': 'c5d4cd61a0795d15408bcd59e50fb0bb7a7ee985da89907bdbbdb180288eddcd', 'source/native/toolbox/fixtures/instances.tsv': '2ac1b4eee161d81bda967bc6d17d6b33fde693375681ee8a8d856b77dd9f984b', 'source/native/toolbox/fixtures/ownership.tsv': '8d137ca473438a4d5693c556eee5777963e7d9a70a582123e6f290ecb6b82cf0', 'source/native/toolbox/fixtures/projection_manifest.json': '55d8855677f1a0de3f23c28b8310a58239d48b25996ad307ee8c4d39fb0cb8d9', 'source/native/toolbox/fixtures/relation_evidence.json': '056a8ce72e01f65ad9a29fc7402a653aad26052c30b48347d114ac29cef0856d', 'source/native/toolbox/fixtures/relations.tsv': '2ee8dbddf676016da50ceedfb0f2e9416e2ade984b89c0d29a88ebafd65ebab6', 'source/native/toolbox/fixtures/units.tsv': '42d0142ab9b8d6b4cf178d9994ca75512cd80108dd53496c3ec9db4d69b3b695', 'source/native/toolbox/lakefile.toml': 'a52cca2693e53d1cbe3db1190343eca641472a762ee197d55d95b032f9662e7c', 'source/native/toolbox/lean-toolchain': '55e97be96000b5e9e290c9e74482e5e317861499a5540353ce845471bded8cea'}
+
+assert not set(TOOLBOX_EXTRA) & set(EXTRA)
+EXTRA.update(TOOLBOX_EXTRA)
+
+_toolbox_predecessor_model = model
+
+def model(*args, **kwargs):
+    result = _toolbox_predecessor_model(*args, **kwargs)
+
+    def update_scope(node):
+        if isinstance(node, dict):
+            if 'native_toolbox' in node:
+                assert node['native_toolbox'] == 'DEFERRED'
+                node['native_toolbox'] = 'DEVELOPMENT_CATALOGUE_VALIDATOR'
+            if 'repository_source_files' in node:
+                assert node['repository_source_files'] == 244
+                node['repository_source_files'] = 297
+            for value in node.values():
+                update_scope(value)
+        elif isinstance(node, list):
+            for value in node:
+                update_scope(value)
+
+    update_scope(result)
+    result['publication']['allowlist'] = sorted(
+        set(result['publication']['allowlist'])
+        | set(TOOLBOX_EXTRA)
+    )
+    return result
+
+
 if __name__=='__main__':
  validate(pathlib.Path(sys.argv[1]));print('SUCCESSOR_BOUNDARY=PASS')

@@ -1,0 +1,30 @@
+name = "elpis_toolbox"
+version = "0.1.0"
+defaultTargets = ["toolbox"]
+
+[[lean_lib]]
+name = "Toolbox"
+
+[[lean_exe]]
+name = "toolbox"
+root = "Main"
+
+[[lean_exe]]
+name = "toolbox_physical"
+root = "PhysicalMain"
+
+[[lean_exe]]
+name = "toolbox_reconcile"
+root = "ReconcileMain"
+
+[[lean_exe]]
+name = "toolbox_aggregate"
+root = "AggregateMain"
+
+[[lean_exe]]
+name = "toolbox_relational"
+root = "RelationalMain"
+
+[[lean_exe]]
+name = "toolbox_traversal"
+root = "TraversalMain"
