@@ -81,7 +81,7 @@ static float hg_logical(
 
 int hg_step(
     hg_state *s,
-    const float a[HG_N],
+    const float *a,
     float retain
 )
 {
@@ -141,9 +141,9 @@ int hg_step(
 
 int hg_readout(
     const hg_state *s,
-    const float a[HG_N],
+    const float *a,
     unsigned triangular,
-    float out[HG_N]
+    float *out
 )
 {
     if (!s || !out)
