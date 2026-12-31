@@ -48,3 +48,36 @@ See [context and governor qualification](docs/GPTMONODROMY_CONTEXT_GOVERNOR.md).
 ## FuryanLocusOracle
 
 See [native relational oracle qualification](docs/FURYAN_LOCUS_ORACLE.md).
+
+## Native HARP and recurrent geodesic addressing
+
+This successor establishes authenticated, bounded native HARP
+context storage and independently qualified recurrent numerical
+and associative primitives.
+
+The physical context capacity is 10,000,000 bytes. Aligned
+packed storage supports up to 8,749,984 complete-page tokens,
+subject to the configured rolling and pinned-prefix policy.
+
+The recurrent plane contains twelve numerical workspaces,
+720 address-binding loci, thirty bilateral associations and
+twenty triangular associations. Predictive candidate construction
+is bounded to thirty-two candidates.
+
+RuntimeCore embeds 76,048 bytes of inactive recurrent state.
+The owner retains context, resource, transaction and publication
+authority. No live recurrent observation or predictive execution
+is authorized by this release.
+
+The Darwin release regression passed 77 owner tests, including
+exact residency admission and refusal recovery. The production
+archive contains 39 native translation units.
+
+Historical qualification metrics describe their original
+development tranches. Standalone recurrent qualification does
+not constitute qualification of live integrated execution.
+
+Remaining work includes recurrent lifecycle coupling,
+authenticated observation, metered predictive consumption,
+H_ECS/nanoGPT binding, predictive utility qualification,
+integrated resource qualification and the Native Toolbox.

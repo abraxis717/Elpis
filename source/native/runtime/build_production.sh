@@ -11,6 +11,8 @@ for f in check_evidence create destroy entity_at entity_find next_entity_id read
 units=("$N/nanoGPT/src/nanogpt.c" "$N/nanoGPT/src/nanogpt_native.c" "$N/H_ECS/src/hecs_typed_admission.c" "$G/sparse/src/geodome_packed.c" "$G/sparse/src/geodome_procedural.c" "$G/sparse/src/geodome_edge_rank.c" "$G/sparse/src/geodome_sparse.c" "$G/sparse/src/geodome_embedded.c" "$G/src/geodome_address.c" "$G/context/src/geodome_context.c" "$G/context/src/geodome_context_geometry.c" "$C/src/cgc_r97w.c" "$K/src/ecsg_math.c" "$H/src/sha256.c" "$B/src/cognitive_binding.c" "$D/src/evidence_image.c" "$D/src/state_image.c" "$D/src/pool_image.c" "$R/cr5_borrowed_coordinator.c" "$R/reusable_scheduler.c" "$R/production_capabilities.c" "$N/GPTMonodromy/src/m0.c" "$N/nanoGPT/src/gptmonodromy_address.c")
 flags+=("-I$N/FuryanLocusOracle/include")
 units+=("$N/GPTMonodromy/src/gm_ports.c" "$N/GPTMonodromy/src/gm_a5.c" "$N/FuryanLocusOracle/src/furyan_locus.c" "$N/FuryanLocusOracle/src/furyan_resolve.c" "$N/FuryanLocusOracle/src/furyan_geometry.c" "$N/FuryanLocusOracle/src/furyan_symmetry.c" "$N/FuryanLocusOracle/src/furyan_revision.c")
+flags+=(-I"$N/runtime/recurrent" -I"$N/runtime/harp")
+units+=("$N/runtime/recurrent/association.c" "$N/runtime/recurrent/ersa_lazy_specialized.c" "$N/runtime/recurrent/recurrent_binding.c" "$N/runtime/recurrent/recurrent_binding_action.c" "$N/runtime/recurrent/recurrent_candidates.c" "$N/runtime/recurrent/recurrent_observation.c" "$N/runtime/recurrent/recurrent_observation_conditioned.c" "$N/runtime/recurrent/recurrent_observation_sparse.c" "$N/runtime/recurrent/recurrent_orchestration.c")
 objects=(); for u in "${units[@]}"; do o="$OUT/$(basename "${u%.c}").o"; "${CC:-gcc}" "${flags[@]}" -c "$u" -o "$o"; objects+=("$o");done
 rm -f "$OUT/libcr5_production.a"; ar rcs "$OUT/libcr5_production.a" "${objects[@]}"
 python3 -I -B - "$OUT/libcr5_production.a" <<'PY'
@@ -60,8 +62,8 @@ def object_members(members):
 def validate_members(members):
     objects=object_members(members)
 
-    assert len(objects)==30, objects
-    assert len(set(objects))==30, 'duplicate archive member'
+    assert len(objects)==39, objects
+    assert len(set(objects))==39, 'duplicate archive member'
     expected_objects={
         'nanogpt.o',
         'nanogpt_native.o',
@@ -82,6 +84,15 @@ def validate_members(members):
         'state_image.o',
         'pool_image.o',
         'cr5_borrowed_coordinator.o',
+        'association.o',
+        'ersa_lazy_specialized.o',
+        'recurrent_binding.o',
+        'recurrent_binding_action.o',
+        'recurrent_candidates.o',
+        'recurrent_observation.o',
+        'recurrent_observation_conditioned.o',
+        'recurrent_observation_sparse.o',
+        'recurrent_orchestration.o',
         'reusable_scheduler.o',
         'production_capabilities.o',
         'm0.o',
@@ -130,9 +141,13 @@ assert all(owners[n]==1 for n in {
     'gm_a5_build',
     'gm_port_resolve'
 }), 'Furyan production ownership'
-assert not any('probe' in n or n.startswith('cr5_retained_') for n in owners)
+assert not any('probe' in n or n.startswith('cr5_retained_') or n.startswith('elpis_qual_') for n in owners)
+assert all(owners[n]==1 for n in {
+    'rl_activate','rl_sync','rl_retire',
+    'cr_observe','rp_predict'
+}), 'recurrent production ownership'
 members=subprocess.check_output(['ar','t',p],text=True).splitlines()
 objects=validate_members(members)
 print('PROD_ARCHIVE_METADATA_ENTRIES='+str(len(members)-len(objects)))
-print('PROD_NATIVE_TRANSLATION_UNITS=30\nPROD_CAPABILITY_SYMBOL_OWNERSHIP=PASS\nPROD_TEST_PROBE_SYMBOLS=0\nPROD_STRICT_ARCHIVE=PASS')
+print('PROD_NATIVE_TRANSLATION_UNITS=39\nPROD_CAPABILITY_SYMBOL_OWNERSHIP=PASS\nPROD_TEST_PROBE_SYMBOLS=0\nPROD_STRICT_ARCHIVE=PASS')
 PY

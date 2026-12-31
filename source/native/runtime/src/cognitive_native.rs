@@ -3250,10 +3250,18 @@ mod r1d_sanitizer_residency_qual {
                         400*u64::from(records)+
                         160*u64::from(links)
                     );
+                    // Qualified embedded rp_plane: 76,048 bytes.
+                    // Keep the historical residency formula independent.
+                    let historical_reference = historical_reference + 76_048u64;
 
+                    // HARP authority is persistent native owner state.
+                    // Independently qualified Darwin x86_64 ABI size.
+                    let harp_authority_bytes=152usize;
                     let extended_reference=
                         historical_reference.checked_add(
                             directory_delta as _
+                        ).unwrap().checked_add(
+                            harp_authority_bytes as _
                         ).unwrap();
 
                     assert_eq!(
@@ -22776,6 +22784,2125 @@ let initial=core.cognitive_coordinate().unwrap();
 
 
     #[test]
+    fn harp_authenticated_live_ingress() {
+        // Reuse the existing authenticated owner fixture.
+        fn owner(nonce:u8,extra:u64)->Core{
+            let mut core=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[nonce;32],
+                operator_label:[1;32],
+                runtime_label:[2;32]
+            }).unwrap();
+
+            core.open().unwrap();
+
+            let _=source(&mut core);
+
+            let plan=core.cognitive_residency_plan(
+                16,16,32
+            ).unwrap();
+
+            let ceiling=plan.total_bytes
+                .checked_add(extra).unwrap();
+
+            assert!(ceiling<=RESIDENCY_MAX_BYTES);
+
+            core.cognitive_attach_resident(
+                16,16,32,
+                ResidencyTier::Warm,
+                ResidencyDomain::Ram,
+                ceiling
+            ).unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            core
+        }
+
+        fn tokens_for(
+            absolute_page: u64,
+            out: &mut [u16],
+        ) {
+            for (i,t) in out.iter_mut().enumerate() {
+                let x = absolute_page
+                    .wrapping_mul(37)
+                    .wrapping_add((i as u64)*19);
+                *t=(x%259) as u16;
+            }
+        }
+
+        fn read_delta(
+            before: Budget,
+            after: Budget,
+            expected: u64,
+        ) {
+            for i in 0..12 {
+                let delta=if i==5 {expected} else {0};
+                assert_eq!(
+                    after.0[i],
+                    before.0[i]+delta,
+                    "ledger dimension {}",i
+                );
+            }
+        }
+
+        let mut transactions=0u64;
+        let mut logical_pages=0u64;
+        let mut physical_pages=0u64;
+        let mut stale_refusals=0u64;
+        let mut raw_refusals=0u64;
+        let mut wraps=0u64;
+
+        for (arm,capacity) in
+            [1u32,27,28,29,32,86,113,3584]
+                .into_iter().enumerate()
+        {
+            println!("HARP_BEGIN_RING={}",capacity);
+
+            let mut core=owner(
+                80+arm as u8,
+                2*1024*1024
+            );
+
+            let c=core.cognitive_coordinate().unwrap();
+
+            let initial=core
+                .cognitive_context_inspect().unwrap();
+
+            assert_eq!(initial.resident_pages,0);
+
+            // Activation must use an admitted turn.
+            core.cognitive_turn_end().unwrap();
+
+            assert_eq!(
+                core.cognitive_harp_activate(
+                    &c,capacity
+                ).err(),
+                Some(308)
+            );
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                initial
+            );
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            let before=core.cognitive_usage().unwrap();
+
+            core.cognitive_harp_activate(
+                &c,capacity
+            ).unwrap();
+
+            read_delta(
+                before,
+                core.cognitive_usage().unwrap(),
+                1
+            );
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                initial
+            );
+
+            assert_eq!(
+                core.cognitive_harp_activate(
+                    &c,capacity
+                ).err(),
+                Some(301)
+            );
+
+            // Raw publication is excluded while HARP
+            // owns the logical context address space.
+            let raw=[0x37u8;1024];
+
+            assert_eq!(
+                core.cognitive_context_publish(
+                    &c,initial.revision,0,&raw
+                ).err(),
+                Some(306)
+            );
+
+            assert_eq!(
+                core.cognitive_context_remove(
+                    &c,initial.revision,0
+                ).err(),
+                Some(306)
+            );
+
+            assert_eq!(
+                core.cognitive_context_apply(
+                    &c,initial.revision,&[]
+                ).err(),
+                Some(306)
+            );
+
+            raw_refusals+=3;
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                initial
+            );
+
+            core.cognitive_turn_end().unwrap();
+
+            let mut end=0u64;
+            let mut input=[0u16;1024];
+
+            for iteration in 0..4096u64 {
+                core.cognitive_turn_start(
+                    &read_budget()
+                ).unwrap();
+
+                let c=core.cognitive_coordinate().unwrap();
+
+                let directory=core
+                    .cognitive_context_inspect().unwrap();
+
+                let before=core.cognitive_usage().unwrap();
+
+                let snapshot=core
+                    .cognitive_harp_sample(&c).unwrap();
+
+                read_delta(
+                    before,
+                    core.cognitive_usage().unwrap(),
+                    1
+                );
+
+                let n=(1+(iteration*17)%32)
+                    .min(u64::from(capacity));
+
+                for page in 0..n {
+                    let i=page as usize*32;
+                    tokens_for(
+                        end+page,
+                        &mut input[i..i+32]
+                    );
+                }
+
+                // Independent physical staging census.
+                let mut touched=[u64::MAX;5];
+                let mut count=0usize;
+
+                for i in 0..n {
+                    let slot=(end+i)%u64::from(capacity);
+                    let physical=slot/28;
+
+                    if !touched[..count].contains(&physical) {
+                        assert!(count<5);
+                        touched[count]=physical;
+                        count+=1;
+                    }
+                }
+
+                if end%u64::from(capacity)+n
+                    >u64::from(capacity)
+                {
+                    wraps+=1;
+                }
+
+                let before=core.cognitive_usage().unwrap();
+
+                let metrics=core.cognitive_harp_append(
+                    &c,
+                    &snapshot,
+                    &input[..n as usize*32]
+                ).unwrap();
+
+                assert_eq!(
+                    metrics.logical_pages,u32::try_from(n).unwrap()
+                );
+
+                assert_eq!(
+                    metrics.physical_pages,count as u32
+                );
+
+                assert_eq!(
+                    metrics.encoded_bytes,n as u32*36
+                );
+
+                assert_eq!(
+                    metrics.published_bytes,count as u32*1024
+                );
+
+                read_delta(
+                    before,
+                    core.cognitive_usage().unwrap(),
+                    2*count as u64
+                );
+
+                end+=n;
+
+                let after=core
+                    .cognitive_context_inspect().unwrap();
+
+                assert_eq!(
+                    after.revision,
+                    directory.revision+1
+                );
+
+                assert_eq!(
+                    u64::from(after.resident_pages),
+                    (end.min(u64::from(capacity))+27)/28
+                );
+
+                // The old authority snapshot must not
+                // authorize a second publication.
+                let before=core.cognitive_usage().unwrap();
+
+                assert_eq!(
+                    core.cognitive_harp_append(
+                        &c,&snapshot,&input[..32]
+                    ).err(),
+                    Some(755)
+                );
+
+                read_delta(
+                    before,
+                    core.cognitive_usage().unwrap(),
+                    0
+                );
+
+                assert_eq!(
+                    core.cognitive_context_inspect().unwrap(),
+                    after
+                );
+
+                core.cognitive_turn_end().unwrap();
+
+                transactions+=1;
+                logical_pages+=n;
+                physical_pages+=count as u64;
+                stale_refusals+=1;
+            }
+
+            // Consume the entire read allowance by
+            // acquiring a snapshot, then refuse ingress.
+            let mut limited=read_budget();
+            limited.0[5]=1;
+
+            core.cognitive_turn_start(
+                &limited
+            ).unwrap();
+
+            let c=core.cognitive_coordinate().unwrap();
+
+            let snapshot=core
+                .cognitive_harp_sample(&c).unwrap();
+
+            let before=core
+                .cognitive_context_inspect().unwrap();
+
+            assert_eq!(
+                core.cognitive_harp_append(
+                    &c,&snapshot,&input[..32]
+                ).err(),
+                Some(308)
+            );
+
+            assert_eq!(
+                core.cognitive_usage().unwrap().0[5],
+                1
+            );
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                before
+            );
+
+            core.cognitive_turn_end().unwrap();
+
+            println!(
+                "HARP_RING_PASS capacity={} end={} resident={}",
+                capacity,end,before.resident_pages
+            );
+        }
+
+        // Two independent authentic owners.
+        // Their snapshots are not interchangeable.
+        {
+            let mut a=owner(101,2*1024*1024);
+            let mut b=owner(102,2*1024*1024);
+
+            let ca=a.cognitive_coordinate().unwrap();
+            let cb=b.cognitive_coordinate().unwrap();
+
+            a.cognitive_harp_activate(&ca,28).unwrap();
+            b.cognitive_harp_activate(&cb,28).unwrap();
+
+            let sa=a.cognitive_harp_sample(&ca).unwrap();
+
+            let before=b
+                .cognitive_context_inspect().unwrap();
+
+            let usage=b.cognitive_usage().unwrap();
+
+            assert_eq!(
+                b.cognitive_harp_append(
+                    &cb,&sa,&[0u16;32]
+                ).err(),
+                Some(752)
+            );
+
+            assert_eq!(
+                b.cognitive_context_inspect().unwrap(),
+                before
+            );
+
+            read_delta(
+                usage,b.cognitive_usage().unwrap(),0
+            );
+
+            a.cognitive_turn_end().unwrap();
+            b.cognitive_turn_end().unwrap();
+
+            println!("HARP_FOREIGN_SNAPSHOT_REFUSAL=PASS");
+        }
+
+        // Existing physical owner ceiling remains
+        // authoritative for the first cold allocation.
+        {
+            let mut core=owner(103,9231);
+            let c=core.cognitive_coordinate().unwrap();
+
+            core.cognitive_harp_activate(&c,28).unwrap();
+
+            let snapshot=core
+                .cognitive_harp_sample(&c).unwrap();
+
+            let before=core
+                .cognitive_context_inspect().unwrap();
+
+            let usage=core.cognitive_usage().unwrap();
+
+            assert_eq!(
+                core.cognitive_harp_append(
+                    &c,&snapshot,&[0u16;32]
+                ).err(),
+                Some(309)
+            );
+
+            assert_eq!(
+                core.cognitive_context_inspect().unwrap(),
+                before
+            );
+
+            // Cold staging was admitted before the
+            // physical publication ceiling refused.
+            // Accepted staging fuel is not refunded.
+            read_delta(
+                usage,core.cognitive_usage().unwrap(),1
+            );
+
+            core.cognitive_turn_end().unwrap();
+
+            println!("HARP_RESIDENCY_CEILING_REFUSAL=PASS");
+        }
+
+        assert_eq!(transactions,32768);
+        assert_eq!(stale_refusals,transactions);
+        assert_eq!(raw_refusals,24);
+        assert!(wraps>0);
+
+        println!("HARP_LIVE_RING_CONFIGURATIONS=8");
+        println!("HARP_LIVE_TRANSACTIONS={}",transactions);
+        println!("HARP_LIVE_LOGICAL_PAGES={}",logical_pages);
+        println!("HARP_LIVE_PHYSICAL_PAGES={}",physical_pages);
+        println!("HARP_LIVE_TOKENS={}",logical_pages*32);
+        println!("HARP_LIVE_WRAP_TRANSACTIONS={}",wraps);
+        println!("HARP_LIVE_STALE_REFUSALS={}",stale_refusals);
+        println!("HARP_LIVE_RAW_MUTATION_REFUSALS={}",raw_refusals);
+        println!("HARP_LIVE_EXHAUSTED_BUDGET_REFUSALS=8");
+        println!("HARP_LIVE_CLOSED_TURN_REFUSALS=8");
+        println!("HARP_LIVE_LEDGER_PARITY=PASS");
+        println!("HARP_LIVE_DIRECTORY_PARITY=PASS");
+        println!("HARP_AUTHENTICATED_INGRESS=PASS");
+    }
+
+    #[test]
+    fn harp_authenticated_live_consumption() {
+        fn owner(nonce:u8,extra:u64)->Core{
+            let mut core=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[nonce;32],
+                operator_label:[1;32],
+                runtime_label:[2;32]
+            }).unwrap();
+
+            core.open().unwrap();
+
+            let _=source(&mut core);
+
+            let plan=core.cognitive_residency_plan(
+                16,16,32
+            ).unwrap();
+
+            let ceiling=plan.total_bytes
+                .checked_add(extra).unwrap();
+
+            assert!(ceiling<=RESIDENCY_MAX_BYTES);
+
+            core.cognitive_attach_resident(
+                16,16,32,
+                ResidencyTier::Warm,
+                ResidencyDomain::Ram,
+                ceiling
+            ).unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            core
+        }
+
+        use std::mem::{align_of,offset_of,size_of};
+        use super::harp_native_ffi::{Window,ReadMetrics};
+
+        assert_eq!(size_of::<Window>(),102);
+        assert_eq!(align_of::<Window>(),2);
+        assert_eq!(offset_of!(Window,token),0);
+        assert_eq!(offset_of!(Window,valid),68);
+        assert_eq!(size_of::<ReadMetrics>(),12);
+        assert_eq!(align_of::<ReadMetrics>(),4);
+        assert_eq!(offset_of!(ReadMetrics,owner_reads),0);
+        assert_eq!(offset_of!(ReadMetrics,reused_pages),4);
+        assert_eq!(offset_of!(ReadMetrics,windows),8);
+
+        fn symbol(page:u64,index:usize)->u16 {
+            let mut x=page.wrapping_mul(
+                0x9e3779b97f4a7c15
+            ).wrapping_add(
+                (index as u64).wrapping_mul(
+                    0xbf58476d1ce4e5b9
+                )
+            );
+
+            x=(x^(x>>30)).wrapping_mul(
+                0xbf58476d1ce4e5b9
+            );
+            x=(x^(x>>27)).wrapping_mul(
+                0x94d049bb133111eb
+            );
+
+            ((x^(x>>31))%259) as u16
+        }
+
+        fn delta(
+            before:Budget,
+            after:Budget,
+            reads:u64,
+        ) {
+            for i in 0..12 {
+                assert_eq!(
+                    after.0[i],
+                    before.0[i]+
+                        if i==5 {reads} else {0},
+                    "ledger dimension {}",i
+                );
+            }
+        }
+
+        fn verify(
+            window:&Window,
+            page:u64,
+            oldest:u64,
+        ) {
+            for k in 0..34 {
+                if k<2 && page==oldest {
+                    assert_eq!(window.valid[k],0);
+                    assert_eq!(window.token[k],258);
+                } else {
+                    let absolute=page*32+k as u64-2;
+
+                    assert_eq!(window.valid[k],1);
+
+                    assert_eq!(
+                        window.token[k],
+                        symbol(
+                            absolute/32,
+                            (absolute%32) as usize
+                        ),
+                        "page={} position={}",page,k
+                    );
+                }
+            }
+        }
+
+        let mut transactions=0u64;
+        let mut batches=0u64;
+        let mut windows=0u64;
+        let mut reads=[0u64;2];
+        let mut reuse=0u64;
+        let mut stale=0u64;
+        let mut future=0u64;
+        let mut retired=0u64;
+        let mut partial_budget=0u64;
+
+        for (arm,capacity) in
+            [1u32,27,28,29,32,86,113,3584]
+                .into_iter().enumerate()
+        {
+            println!(
+                "HARP_CONSUME_BEGIN capacity={}",
+                capacity
+            );
+
+            let mut core=owner(
+                120+arm as u8,
+                2*1024*1024
+            );
+
+            let c=core.cognitive_coordinate().unwrap();
+
+            core.cognitive_harp_activate(
+                &c,capacity
+            ).unwrap();
+
+            core.cognitive_turn_end().unwrap();
+
+            let mut end=0u64;
+            let mut input=[0u16;1024];
+
+            for iteration in 0..1024u64 {
+                core.cognitive_turn_start(
+                    &read_budget()
+                ).unwrap();
+
+                let c=core.cognitive_coordinate().unwrap();
+
+                let old=core.cognitive_harp_sample(
+                    &c
+                ).unwrap();
+
+                let n=(1+(iteration*17)%32)
+                    .min(u64::from(capacity));
+
+                for p in 0..n {
+                    for k in 0..32usize {
+                        input[p as usize*32+k]=
+                            symbol(end+p,k);
+                    }
+                }
+
+                core.cognitive_harp_append(
+                    &c,&old,
+                    &input[..n as usize*32]
+                ).unwrap();
+
+                end+=n;
+
+                let oldest=end.saturating_sub(
+                    u64::from(capacity)
+                );
+
+                let resident=end-oldest;
+
+                let directory=core
+                    .cognitive_context_inspect()
+                    .unwrap();
+
+                let current=core.cognitive_harp_sample(
+                    &c
+                ).unwrap();
+
+                let mut sentinel=[Window::SENTINEL;32];
+
+                let usage=core.cognitive_usage().unwrap();
+
+                assert_eq!(
+                    core.cognitive_harp_consume(
+                        &c,&old,&[oldest*32],
+                        0,&mut sentinel
+                    ).err(),
+                    Some(755)
+                );
+
+                delta(
+                    usage,
+                    core.cognitive_usage().unwrap(),
+                    0
+                );
+
+                assert_eq!(
+                    sentinel,
+                    [Window::SENTINEL;32]
+                );
+
+                stale+=1;
+
+                let usage=core.cognitive_usage().unwrap();
+
+                assert_eq!(
+                    core.cognitive_harp_consume(
+                        &c,&current,&[end*32],
+                        0,&mut sentinel
+                    ).err(),
+                    Some(402)
+                );
+
+                delta(
+                    usage,
+                    core.cognitive_usage().unwrap(),
+                    0
+                );
+
+                assert_eq!(
+                    sentinel,
+                    [Window::SENTINEL;32]
+                );
+
+                future+=1;
+
+                if oldest>0 {
+                    let usage=core
+                        .cognitive_usage().unwrap();
+
+                    assert_eq!(
+                        core.cognitive_harp_consume(
+                            &c,&current,
+                            &[(oldest-1)*32],
+                            0,&mut sentinel
+                        ).err(),
+                        Some(402)
+                    );
+
+                    delta(
+                        usage,
+                        core.cognitive_usage().unwrap(),
+                        0
+                    );
+
+                    assert_eq!(
+                        sentinel,
+                        [Window::SENTINEL;32]
+                    );
+
+                    retired+=1;
+                }
+
+                core.cognitive_turn_end().unwrap();
+
+                for pattern in 0..3u64 {
+                    let count=(1+iteration%32) as usize;
+                    let mut addresses=[0u64;32];
+
+                    for i in 0..count {
+                        let offset=match pattern {
+                            0 => (
+                                iteration*17+
+                                i as u64*73
+                            )%resident,
+                            1 => (
+                                iteration+i as u64
+                            )%resident,
+                            _ => iteration%resident,
+                        };
+
+                        addresses[i]=(oldest+offset)*32;
+                    }
+
+                    addresses[0]=oldest*32;
+
+                    let mut reference=[
+                        Window::SENTINEL;32
+                    ];
+
+                    for mode_index in 0..2usize {
+                        let mode=if mode_index==0 {
+                            0
+                        } else {
+                            2
+                        };
+
+                        core.cognitive_turn_start(
+                            &read_budget()
+                        ).unwrap();
+
+                        let c=core
+                            .cognitive_coordinate()
+                            .unwrap();
+
+                        let snapshot=core
+                            .cognitive_harp_sample(&c)
+                            .unwrap();
+
+                        let before=core
+                            .cognitive_usage().unwrap();
+
+                        let mut out=[
+                            Window::SENTINEL;32
+                        ];
+
+                        let metrics=core
+                            .cognitive_harp_consume(
+                                &c,&snapshot,
+                                &addresses[..count],
+                                mode,&mut out
+                            ).unwrap();
+
+                        assert_eq!(
+                            metrics.windows,
+                            count as u32
+                        );
+
+                        let expected_requests:u32=
+                            addresses[..count].iter()
+                            .map(|&address| {
+                                if address/32==oldest {
+                                    1
+                                } else {
+                                    2
+                                }
+                            }).sum();
+
+                        assert_eq!(
+                            metrics.owner_reads+
+                                metrics.reused_pages,
+                            expected_requests
+                        );
+
+                        if mode_index==0 {
+                            assert_eq!(
+                                metrics.reused_pages,0
+                            );
+
+                            reference=out;
+                        } else {
+                            assert_eq!(out,reference);
+                            reuse+=u64::from(
+                                metrics.reused_pages
+                            );
+                        }
+
+                        delta(
+                            before,
+                            core.cognitive_usage()
+                                .unwrap(),
+                            u64::from(
+                                metrics.owner_reads
+                            )
+                        );
+
+                        for i in 0..count {
+                            verify(
+                                &out[i],
+                                addresses[i]/32,
+                                oldest
+                            );
+                        }
+
+                        for w in &out[count..] {
+                            assert_eq!(
+                                *w,Window::SENTINEL
+                            );
+                        }
+
+                        assert_eq!(
+                            core.cognitive_context_inspect()
+                                .unwrap(),
+                            directory
+                        );
+
+                        reads[mode_index]+=
+                            u64::from(metrics.owner_reads);
+
+                        batches+=1;
+                        windows+=count as u64;
+
+                        core.cognitive_turn_end()
+                            .unwrap();
+                    }
+                }
+
+                if iteration%32==0 {
+                    let mut limited=read_budget();
+                    limited.0[5]=2;
+
+                    core.cognitive_turn_start(
+                        &limited
+                    ).unwrap();
+
+                    let c=core
+                        .cognitive_coordinate()
+                        .unwrap();
+
+                    let snapshot=core
+                        .cognitive_harp_sample(&c)
+                        .unwrap();
+
+                    let before=core
+                        .cognitive_usage().unwrap();
+
+                    let mut out=[
+                        Window::SENTINEL;32
+                    ];
+
+                    assert_eq!(
+                        core.cognitive_harp_consume(
+                            &c,&snapshot,
+                            &[oldest*32,oldest*32],
+                            0,&mut out
+                        ).err(),
+                        Some(308)
+                    );
+
+                    delta(
+                        before,
+                        core.cognitive_usage().unwrap(),
+                        1
+                    );
+
+                    assert_eq!(
+                        out,[Window::SENTINEL;32]
+                    );
+
+                    assert_eq!(
+                        core.cognitive_context_inspect()
+                            .unwrap(),
+                        directory
+                    );
+
+                    core.cognitive_turn_end()
+                        .unwrap();
+
+                    partial_budget+=1;
+                }
+
+                transactions+=1;
+            }
+
+            println!(
+                "HARP_CONSUME_RING_PASS capacity={} end={}",
+                capacity,end
+            );
+        }
+
+        assert_eq!(transactions,8192);
+        assert_eq!(batches,49152);
+        assert_eq!(windows,811008);
+        assert_eq!(stale,8192);
+        assert_eq!(future,8192);
+        assert_eq!(partial_budget,256);
+        assert!(retired>0);
+        assert!(reuse>0);
+
+        println!("HARP_CONSUME_ABI=PASS");
+        println!("HARP_CONSUME_TRANSACTIONS={}",transactions);
+        println!("HARP_CONSUME_BATCHES={}",batches);
+        println!("HARP_CONSUME_WINDOWS={}",windows);
+        println!("HARP_CONSUME_TOKEN_POSITIONS={}",windows*34);
+        println!("HARP_CONSUME_INDEPENDENT_READS={}",reads[0]);
+        println!("HARP_CONSUME_DIRECT_READS={}",reads[1]);
+        println!("HARP_CONSUME_REUSED_PAGES={}",reuse);
+        println!("HARP_CONSUME_STALE_REFUSALS={}",stale);
+        println!("HARP_CONSUME_FUTURE_REFUSALS={}",future);
+        println!("HARP_CONSUME_RETIRED_REFUSALS={}",retired);
+        println!("HARP_CONSUME_PARTIAL_BUDGET_REFUSALS={}",
+                 partial_budget);
+        println!("HARP_CONSUME_TOKEN_ORACLE=PASS");
+        println!("HARP_CONSUME_MODE_PARITY=PASS");
+        println!("HARP_CONSUME_LEDGER_PARITY=PASS");
+        println!("HARP_CONSUME_OUTPUT_CONSERVATION=PASS");
+        println!("HARP_CONSUME_DIRECTORY_CONSERVATION=PASS");
+        println!("HARP_AUTHENTICATED_CONSUMPTION=PASS");
+    }
+
+    #[test]
+    fn harp_consumption_authority_closure() {
+        fn owner(nonce:u8,extra:u64)->Core{
+            let mut core=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[nonce;32],
+                operator_label:[1;32],
+                runtime_label:[2;32]
+            }).unwrap();
+
+            core.open().unwrap();
+
+            let _=source(&mut core);
+
+            let plan=core.cognitive_residency_plan(
+                16,16,32
+            ).unwrap();
+
+            let ceiling=plan.total_bytes
+                .checked_add(extra).unwrap();
+
+            assert!(ceiling<=RESIDENCY_MAX_BYTES);
+
+            core.cognitive_attach_resident(
+                16,16,32,
+                ResidencyTier::Warm,
+                ResidencyDomain::Ram,
+                ceiling
+            ).unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            core
+        }
+
+        use super::harp_native_ffi::Window;
+
+        let mut controls=0u64;
+        let mut exact_status_controls=0u64;
+        let mut foreign_snapshots=0u64;
+        let mut foreign_coordinates=0u64;
+        let mut mixed_absence=0u64;
+        let mut malformed=0u64;
+        let mut closed_turns=0u64;
+        let mut positive_controls=0u64;
+
+        for arm in 0..8u8 {
+            let capacity=32u32;
+
+            let mut a=owner(
+                160+arm*2,
+                2*1024*1024
+            );
+
+            let mut b=owner(
+                161+arm*2,
+                2*1024*1024
+            );
+
+            let ca=a.cognitive_coordinate().unwrap();
+            let cb=b.cognitive_coordinate().unwrap();
+
+            a.cognitive_harp_activate(
+                &ca,capacity
+            ).unwrap();
+
+            b.cognitive_harp_activate(
+                &cb,capacity
+            ).unwrap();
+
+            let sa=a.cognitive_harp_sample(
+                &ca
+            ).unwrap();
+
+            let sb=b.cognitive_harp_sample(
+                &cb
+            ).unwrap();
+
+            // Distinct payloads with equal publication
+            // lengths and equal logical revisions.
+            let mut ta=[0u16;1024];
+            let mut tb=[0u16;1024];
+
+            for i in 0..1024usize {
+                ta[i]=(
+                    (i*37+arm as usize*11)%259
+                ) as u16;
+
+                tb[i]=(ta[i]+1)%259;
+            }
+
+            a.cognitive_harp_append(
+                &ca,&sa,&ta
+            ).unwrap();
+
+            b.cognitive_harp_append(
+                &cb,&sb,&tb
+            ).unwrap();
+
+            a.cognitive_turn_end().unwrap();
+            b.cognitive_turn_end().unwrap();
+
+            for iteration in 0..64usize {
+                a.cognitive_turn_start(
+                    &read_budget()
+                ).unwrap();
+
+                b.cognitive_turn_start(
+                    &read_budget()
+                ).unwrap();
+
+                let ca=a.cognitive_coordinate().unwrap();
+                let cb=b.cognitive_coordinate().unwrap();
+
+                let sa=a.cognitive_harp_sample(
+                    &ca
+                ).unwrap();
+
+                let sb=b.cognitive_harp_sample(
+                    &cb
+                ).unwrap();
+
+                let da=a.cognitive_context_inspect()
+                    .unwrap();
+
+                let db=b.cognitive_context_inspect()
+                    .unwrap();
+
+                let ub=b.cognitive_usage().unwrap();
+
+                let page=(iteration%32) as u64;
+                let address=page*32;
+
+                for mode in [0u32,2u32] {
+                    let before=a.cognitive_usage()
+                        .unwrap();
+
+                    let mut out=[
+                        Window::SENTINEL;32
+                    ];
+
+                    let expected=[
+                        Window::SENTINEL;32
+                    ];
+
+                    // Same revision and capacity,
+                    // but another authoritative owner.
+                    let rc=a.cognitive_harp_consume(
+                        &ca,&sb,&[address],
+                        mode,&mut out
+                    ).err();
+
+                    assert_eq!(rc,Some(752));
+                    assert_eq!(out,expected);
+
+                    assert_eq!(
+                        a.cognitive_usage().unwrap().0,
+                        before.0
+                    );
+
+                    foreign_snapshots+=1;
+                    exact_status_controls+=1;
+                    controls+=1;
+
+                    // Foreign coordinate with local
+                    // snapshot. Require refusal and
+                    // zero side effects independently
+                    // of the guard's status namespace.
+                    let rc=a.cognitive_harp_consume(
+                        &cb,&sa,&[address],
+                        mode,&mut out
+                    ).err();
+
+                    assert!(
+                        rc.is_some(),
+                        "foreign coordinate accepted"
+                    );
+
+                    assert_eq!(out,expected);
+
+                    assert_eq!(
+                        a.cognitive_usage().unwrap().0,
+                        before.0
+                    );
+
+                    foreign_coordinates+=1;
+                    controls+=1;
+
+                    // All address translation must
+                    // finish before any encoded read.
+                    for addresses in [
+                        [address,1024],
+                        [1024,address],
+                    ] {
+                        assert_eq!(
+                            a.cognitive_harp_consume(
+                                &ca,&sa,&addresses,
+                                mode,&mut out
+                            ).err(),
+                            Some(402)
+                        );
+
+                        assert_eq!(out,expected);
+
+                        assert_eq!(
+                            a.cognitive_usage().unwrap().0,
+                            before.0
+                        );
+
+                        mixed_absence+=1;
+                        exact_status_controls+=1;
+                        controls+=1;
+                    }
+
+                    // A valid page followed by a
+                    // malformed, unaligned address.
+                    assert_eq!(
+                        a.cognitive_harp_consume(
+                            &ca,&sa,
+                            &[address,address+1],
+                            mode,&mut out
+                        ).err(),
+                        Some(401)
+                    );
+
+                    assert_eq!(out,expected);
+
+                    assert_eq!(
+                        a.cognitive_usage().unwrap().0,
+                        before.0
+                    );
+
+                    malformed+=1;
+                    exact_status_controls+=1;
+                    controls+=1;
+
+                    // Empty candidate set.
+                    assert_eq!(
+                        a.cognitive_harp_consume(
+                            &ca,&sa,&[],
+                            mode,&mut out
+                        ).err(),
+                        Some(300)
+                    );
+
+                    assert_eq!(out,expected);
+
+                    assert_eq!(
+                        a.cognitive_usage().unwrap().0,
+                        before.0
+                    );
+
+                    malformed+=1;
+                    exact_status_controls+=1;
+                    controls+=1;
+
+                    // Candidate count exceeds the
+                    // bounded executor's capacity.
+                    let oversized=[address;33];
+
+                    assert_eq!(
+                        a.cognitive_harp_consume(
+                            &ca,&sa,&oversized,
+                            mode,&mut out
+                        ).err(),
+                        Some(300)
+                    );
+
+                    assert_eq!(out,expected);
+
+                    assert_eq!(
+                        a.cognitive_usage().unwrap().0,
+                        before.0
+                    );
+
+                    malformed+=1;
+                    exact_status_controls+=1;
+                    controls+=1;
+
+                    // Output capacity below count.
+                    assert!(
+                        a.cognitive_harp_consume(
+                            &ca,&sa,
+                            &[address,address],
+                            mode,&mut out[..1]
+                        ).is_err()
+                    );
+
+                    assert_eq!(out,expected);
+
+                    assert_eq!(
+                        a.cognitive_usage().unwrap().0,
+                        before.0
+                    );
+
+                    malformed+=1;
+                    controls+=1;
+
+                    // Unsupported consumption modes.
+                    for invalid_mode in [
+                        1u32,3,u32::MAX
+                    ] {
+                        assert_eq!(
+                            a.cognitive_harp_consume(
+                                &ca,&sa,&[address],
+                                invalid_mode,&mut out
+                            ).err(),
+                            Some(300)
+                        );
+
+                        assert_eq!(out,expected);
+
+                        assert_eq!(
+                            a.cognitive_usage().unwrap().0,
+                            before.0
+                        );
+
+                        malformed+=1;
+                        exact_status_controls+=1;
+                        controls+=1;
+                    }
+
+                    // Positive control after every
+                    // adversarial sequence.
+                    let metrics=a.cognitive_harp_consume(
+                        &ca,&sa,&[address],
+                        mode,&mut out
+                    ).unwrap();
+
+                    assert_eq!(metrics.windows,1);
+
+                    let expected_reads=if page==0 {
+                        1u32
+                    } else {
+                        2u32
+                    };
+
+                    assert_eq!(
+                        metrics.owner_reads,
+                        expected_reads
+                    );
+
+                    assert_eq!(metrics.reused_pages,0);
+
+                    let after=a.cognitive_usage()
+                        .unwrap();
+
+                    for i in 0..12 {
+                        assert_eq!(
+                            after.0[i],
+                            before.0[i]+
+                                if i==5 {
+                                    u64::from(
+                                        expected_reads
+                                    )
+                                } else {
+                                    0
+                                }
+                        );
+                    }
+
+                    for k in 0..34usize {
+                        if page==0 && k<2 {
+                            assert_eq!(
+                                out[0].valid[k],0
+                            );
+                            assert_eq!(
+                                out[0].token[k],258
+                            );
+                        } else {
+                            let absolute=
+                                page as usize*32+k-2;
+
+                            assert_eq!(
+                                out[0].valid[k],1
+                            );
+
+                            assert_eq!(
+                                out[0].token[k],
+                                ta[absolute]
+                            );
+
+                            assert_ne!(
+                                out[0].token[k],
+                                tb[absolute]
+                            );
+                        }
+                    }
+
+                    for w in &out[1..] {
+                        assert_eq!(
+                            *w,Window::SENTINEL
+                        );
+                    }
+
+                    assert_eq!(
+                        a.cognitive_context_inspect()
+                            .unwrap(),
+                        da
+                    );
+
+                    assert_eq!(
+                        b.cognitive_context_inspect()
+                            .unwrap(),
+                        db
+                    );
+
+                    assert_eq!(
+                        b.cognitive_usage().unwrap().0,
+                        ub.0
+                    );
+
+                    positive_controls+=1;
+                }
+
+                a.cognitive_turn_end().unwrap();
+
+                let mut out=[
+                    Window::SENTINEL;32
+                ];
+
+                assert_eq!(
+                    a.cognitive_harp_consume(
+                        &ca,&sa,&[address],
+                        0,&mut out
+                    ).err(),
+                    Some(308)
+                );
+
+                assert_eq!(
+                    out,[Window::SENTINEL;32]
+                );
+
+                assert_eq!(
+                    a.cognitive_context_inspect()
+                        .unwrap(),
+                    da
+                );
+
+                closed_turns+=1;
+                exact_status_controls+=1;
+                controls+=1;
+
+                b.cognitive_turn_end().unwrap();
+            }
+
+            println!(
+                "HARP_AUTHORITY_PAIR_PASS arm={}",
+                arm
+            );
+        }
+
+        assert_eq!(foreign_snapshots,1024);
+        assert_eq!(foreign_coordinates,1024);
+        assert_eq!(mixed_absence,2048);
+        assert_eq!(malformed,7168);
+        assert_eq!(closed_turns,512);
+        assert_eq!(positive_controls,1024);
+        assert_eq!(controls,11776);
+        assert_eq!(exact_status_controls,9728);
+
+        println!("HARP_AUTHORITY_CONTROLS={}",controls);
+        println!("HARP_AUTHORITY_EXACT_STATUS_CONTROLS={}",
+                 exact_status_controls);
+        println!("HARP_AUTHORITY_FOREIGN_SNAPSHOTS={}",
+                 foreign_snapshots);
+        println!("HARP_AUTHORITY_FOREIGN_COORDINATES={}",
+                 foreign_coordinates);
+        println!("HARP_AUTHORITY_MIXED_ABSENCE={}",
+                 mixed_absence);
+        println!("HARP_AUTHORITY_MALFORMED={}",malformed);
+        println!("HARP_AUTHORITY_CLOSED_TURNS={}",
+                 closed_turns);
+        println!("HARP_AUTHORITY_POSITIVE_CONTROLS={}",
+                 positive_controls);
+        println!("HARP_AUTHORITY_PAYLOAD_ISOLATION=PASS");
+        println!("HARP_AUTHORITY_OUTPUT_CONSERVATION=PASS");
+        println!("HARP_AUTHORITY_LEDGER_CONSERVATION=PASS");
+        println!("HARP_AUTHORITY_DIRECTORY_CONSERVATION=PASS");
+        println!("HARP_CONSUMPTION_AUTHORITY_CLOSURE=PASS");
+    }
+
+    #[test]
+    fn harp_authenticated_live_prefix() {
+        fn owner(nonce:u8,extra:u64)->Core{
+            let mut core=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[nonce;32],
+                operator_label:[1;32],
+                runtime_label:[2;32]
+            }).unwrap();
+
+            core.open().unwrap();
+
+            let _=source(&mut core);
+
+            let plan=core.cognitive_residency_plan(
+                16,16,32
+            ).unwrap();
+
+            let ceiling=plan.total_bytes
+                .checked_add(extra).unwrap();
+
+            assert!(ceiling<=RESIDENCY_MAX_BYTES);
+
+            core.cognitive_attach_resident(
+                16,16,32,
+                ResidencyTier::Warm,
+                ResidencyDomain::Ram,
+                ceiling
+            ).unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            core
+        }
+
+        use super::harp_native_ffi::Window;
+
+        const CONTIGUOUS_OVERLAP:bool =
+            false;
+
+        fn symbol(page:u64,index:usize)->u16 {
+            let mut x=page
+                .wrapping_mul(0x9e3779b97f4a7c15)
+                .wrapping_add(
+                    (index as u64)
+                    .wrapping_mul(
+                        0xbf58476d1ce4e5b9
+                    )
+                );
+
+            x=(x^(x>>30))
+                .wrapping_mul(
+                    0xbf58476d1ce4e5b9
+                );
+
+            x=(x^(x>>27))
+                .wrapping_mul(
+                    0x94d049bb133111eb
+                );
+
+            ((x^(x>>31))%259) as u16
+        }
+
+        fn payload(
+            first:u64,
+            pages:usize,
+            out:&mut [u16;1024]
+        ) {
+            for i in 0..pages*32 {
+                out[i]=symbol(
+                    first+(i/32) as u64,
+                    i%32
+                );
+            }
+        }
+
+        fn ledger_delta(
+            before:Budget,
+            after:Budget,
+            reads:u64
+        ) {
+            for i in 0..12 {
+                assert_eq!(
+                    after.0[i],
+                    before.0[i]+
+                        if i==5 {reads}
+                        else {0},
+                    "ledger dimension {}",i
+                );
+            }
+        }
+
+        fn verify_window(
+            window:&Window,
+            page:u64,
+            pinned:u64,
+            oldest:u64
+        ) {
+            let overlap=if page==0 {
+                false
+            } else if page<pinned {
+                true
+            } else if page==oldest {
+                oldest==pinned &&
+                    CONTIGUOUS_OVERLAP
+            } else {
+                true
+            };
+
+            for k in 0..34usize {
+                if k<2 && !overlap {
+                    assert_eq!(
+                        window.valid[k],0
+                    );
+                    assert_eq!(
+                        window.token[k],258
+                    );
+                } else {
+                    let absolute=
+                        page*32+k as u64-2;
+
+                    assert_eq!(
+                        window.valid[k],1
+                    );
+
+                    assert_eq!(
+                        window.token[k],
+                        symbol(
+                            absolute/32,
+                            (absolute%32) as usize
+                        ),
+                        "page={} position={} pinned={} oldest={}",
+                        page,k,pinned,oldest
+                    );
+                }
+            }
+        }
+
+        let mut configurations=0u64;
+        let mut seals=0u64;
+        let mut transactions=0u64;
+        let mut rolling_pages=0u64;
+        let mut wraps=0u64;
+        let mut windows=0u64;
+        let mut pinned_windows=0u64;
+        let mut stale_refusals=0u64;
+        let mut repeated_seal_refusals=0u64;
+        let mut retired_refusals=0u64;
+        let mut exhausted_seal_refusals=0u64;
+
+        for alignment in 0..28u32 {
+            // Include a complete physical page
+            // before each tested boundary.
+            let pinned=28+alignment;
+
+            for rolling in [
+                1u32,27,28,29,32,86
+            ] {
+                let total=pinned+rolling;
+
+                let mut core=owner(
+                    200+alignment as u8,
+                    2*1024*1024
+                );
+
+                let c=core
+                    .cognitive_coordinate()
+                    .unwrap();
+
+                core.cognitive_harp_activate(
+                    &c,total
+                ).unwrap();
+
+                let mut end=0u64;
+                let mut tokens=[0u16;1024];
+
+                // Construct a sequential prefix
+                // through the existing ingress.
+                while end<u64::from(pinned) {
+                    let n=(
+                        u64::from(pinned)-end
+                    ).min(32) as usize;
+
+                    payload(end,n,&mut tokens);
+
+                    let snapshot=core
+                        .cognitive_harp_sample(&c)
+                        .unwrap();
+
+                    let m=core
+                        .cognitive_harp_append(
+                            &c,&snapshot,
+                            &tokens[..n*32]
+                        ).unwrap();
+
+                    assert_eq!(
+                        m.logical_pages,n as u32
+                    );
+
+                    end+=n as u64;
+                }
+
+                assert_eq!(
+                    end,u64::from(pinned)
+                );
+
+                let preseal=core
+                    .cognitive_harp_sample(&c)
+                    .unwrap();
+
+                let directory=core
+                    .cognitive_context_inspect()
+                    .unwrap();
+
+                let before=core
+                    .cognitive_usage()
+                    .unwrap();
+
+                // Invalid requested endpoint.
+                assert_eq!(
+                    core.cognitive_harp_seal(
+                        &c,&preseal,pinned-1
+                    ).err(),
+                    Some(750)
+                );
+
+                ledger_delta(
+                    before,
+                    core.cognitive_usage()
+                        .unwrap(),
+                    0
+                );
+
+                core.cognitive_turn_end()
+                    .unwrap();
+
+                // Exhaust the read budget using
+                // the mandatory snapshot charge.
+                let mut limited=read_budget();
+                limited.0[5]=1;
+
+                core.cognitive_turn_start(
+                    &limited
+                ).unwrap();
+
+                let c=core
+                    .cognitive_coordinate()
+                    .unwrap();
+
+                let exhausted=core
+                    .cognitive_harp_sample(&c)
+                    .unwrap();
+
+                let before=core
+                    .cognitive_usage()
+                    .unwrap();
+
+                assert_eq!(
+                    core.cognitive_harp_seal(
+                        &c,&exhausted,pinned
+                    ).err(),
+                    Some(308)
+                );
+
+                ledger_delta(
+                    before,
+                    core.cognitive_usage()
+                        .unwrap(),
+                    0
+                );
+
+                assert_eq!(
+                    core.cognitive_context_inspect()
+                        .unwrap(),
+                    directory
+                );
+
+                exhausted_seal_refusals+=1;
+
+                core.cognitive_turn_end()
+                    .unwrap();
+
+                core.cognitive_turn_start(
+                    &read_budget()
+                ).unwrap();
+
+                let c=core
+                    .cognitive_coordinate()
+                    .unwrap();
+
+                let preseal=core
+                    .cognitive_harp_sample(&c)
+                    .unwrap();
+
+                let before=core
+                    .cognitive_usage()
+                    .unwrap();
+
+                core.cognitive_harp_seal(
+                    &c,&preseal,pinned
+                ).unwrap();
+
+                ledger_delta(
+                    before,
+                    core.cognitive_usage()
+                        .unwrap(),
+                    1
+                );
+
+                assert_eq!(
+                    core.cognitive_context_inspect()
+                        .unwrap(),
+                    directory
+                );
+
+                seals+=1;
+
+                let mut out=[
+                    Window::SENTINEL;32
+                ];
+
+                let before=core
+                    .cognitive_usage()
+                    .unwrap();
+
+                assert_eq!(
+                    core.cognitive_harp_consume(
+                        &c,&preseal,&[0],
+                        0,&mut out
+                    ).err(),
+                    Some(755)
+                );
+
+                assert_eq!(
+                    out,[Window::SENTINEL;32]
+                );
+
+                ledger_delta(
+                    before,
+                    core.cognitive_usage()
+                        .unwrap(),
+                    0
+                );
+
+                stale_refusals+=1;
+
+                let sealed=core
+                    .cognitive_harp_sample(&c)
+                    .unwrap();
+
+                let before=core
+                    .cognitive_usage()
+                    .unwrap();
+
+                assert_eq!(
+                    core.cognitive_harp_seal(
+                        &c,&sealed,pinned
+                    ).err(),
+                    Some(758)
+                );
+
+                ledger_delta(
+                    before,
+                    core.cognitive_usage()
+                        .unwrap(),
+                    0
+                );
+
+                repeated_seal_refusals+=1;
+
+                // Verify the complete sealed
+                // prefix before rolling begins.
+                let mut first=0u64;
+
+                while first<u64::from(pinned) {
+                    let n=(
+                        u64::from(pinned)-first
+                    ).min(32) as usize;
+
+                    let mut addresses=[0u64;32];
+
+                    for i in 0..n {
+                        addresses[i]=
+                            (first+i as u64)*32;
+                    }
+
+                    core.cognitive_harp_consume(
+                        &c,&sealed,
+                        &addresses[..n],
+                        0,&mut out
+                    ).unwrap();
+
+                    for i in 0..n {
+                        verify_window(
+                            &out[i],
+                            first+i as u64,
+                            u64::from(pinned),
+                            u64::from(pinned)
+                        );
+                    }
+
+                    windows+=n as u64;
+                    pinned_windows+=n as u64;
+
+                    first+=n as u64;
+                }
+
+                core.cognitive_turn_end()
+                    .unwrap();
+
+                let p=u64::from(pinned);
+                let r=u64::from(rolling);
+
+                for step in 0..128usize {
+                    core.cognitive_turn_start(
+                        &read_budget()
+                    ).unwrap();
+
+                    let c=core
+                        .cognitive_coordinate()
+                        .unwrap();
+
+                    let old=core
+                        .cognitive_harp_sample(&c)
+                        .unwrap();
+
+                    let n=(
+                        1+(step*17)%32
+                    ).min(rolling as usize);
+
+                    payload(end,n,&mut tokens);
+
+                    let old_end=end;
+
+                    let m=core
+                        .cognitive_harp_append(
+                            &c,&old,
+                            &tokens[..n*32]
+                        ).unwrap();
+
+                    assert_eq!(
+                        m.logical_pages,n as u32
+                    );
+
+                    end+=n as u64;
+
+                    let oldest=p.max(
+                        end.saturating_sub(r)
+                    );
+
+                    if (old_end-p)/r <
+                       (end-p)/r {
+                        wraps+=1;
+                    }
+
+                    transactions+=1;
+                    rolling_pages+=n as u64;
+
+                    let current=core
+                        .cognitive_harp_sample(&c)
+                        .unwrap();
+
+                    let directory=core
+                        .cognitive_context_inspect()
+                        .unwrap();
+
+                    // Check pinned origin,
+                    // pinned boundary, rolling
+                    // origin and rolling endpoint.
+                    let addresses=[
+                        0,
+                        (p-1)*32,
+                        oldest*32,
+                        (end-1)*32,
+                        (step as u64%p)*32,
+                        (oldest+
+                            step as u64%
+                            (end-oldest))*32,
+                    ];
+
+                    let mut reference=[
+                        Window::SENTINEL;32
+                    ];
+
+                    for mode in [0u32,2u32] {
+                        let mut out=[
+                            Window::SENTINEL;32
+                        ];
+
+                        let before=core
+                            .cognitive_usage()
+                            .unwrap();
+
+                        let m=core
+                            .cognitive_harp_consume(
+                                &c,&current,
+                                &addresses,
+                                mode,&mut out
+                            ).unwrap();
+
+                        assert_eq!(
+                            m.windows,
+                            addresses.len() as u32
+                        );
+
+                        ledger_delta(
+                            before,
+                            core.cognitive_usage()
+                                .unwrap(),
+                            u64::from(m.owner_reads)
+                        );
+
+                        for i in 0..addresses.len() {
+                            let page=
+                                addresses[i]/32;
+
+                            verify_window(
+                                &out[i],page,
+                                p,oldest
+                            );
+
+                            windows+=1;
+
+                            if page<p {
+                                pinned_windows+=1;
+                            }
+                        }
+
+                        for w in &out[
+                            addresses.len()..
+                        ] {
+                            assert_eq!(
+                                *w,
+                                Window::SENTINEL
+                            );
+                        }
+
+                        if mode==0 {
+                            reference=out;
+                        } else {
+                            assert_eq!(
+                                out,reference
+                            );
+                        }
+                    }
+
+                    let mut out=[
+                        Window::SENTINEL;32
+                    ];
+
+                    let before=core
+                        .cognitive_usage()
+                        .unwrap();
+
+                    assert_eq!(
+                        core.cognitive_harp_consume(
+                            &c,&old,&[0],
+                            0,&mut out
+                        ).err(),
+                        Some(755)
+                    );
+
+                    assert_eq!(
+                        out,[Window::SENTINEL;32]
+                    );
+
+                    ledger_delta(
+                        before,
+                        core.cognitive_usage()
+                            .unwrap(),
+                        0
+                    );
+
+                    stale_refusals+=1;
+
+                    if oldest>p {
+                        let before=core
+                            .cognitive_usage()
+                            .unwrap();
+
+                        assert_eq!(
+                            core.cognitive_harp_consume(
+                                &c,&current,
+                                &[0,(oldest-1)*32],
+                                2,&mut out
+                            ).err(),
+                            Some(402)
+                        );
+
+                        assert_eq!(
+                            out,
+                            [Window::SENTINEL;32]
+                        );
+
+                        ledger_delta(
+                            before,
+                            core.cognitive_usage()
+                                .unwrap(),
+                            0
+                        );
+
+                        retired_refusals+=1;
+                    }
+
+                    // Exhaustively reread the
+                    // pinned region after each
+                    // rolling transaction.
+                    let mut first=0u64;
+
+                    while first<p {
+                        let n=(p-first)
+                            .min(32) as usize;
+
+                        let mut addresses=[
+                            0u64;32
+                        ];
+
+                        for i in 0..n {
+                            addresses[i]=
+                                (first+i as u64)*32;
+                        }
+
+                        core.cognitive_harp_consume(
+                            &c,&current,
+                            &addresses[..n],
+                            2,&mut out
+                        ).unwrap();
+
+                        for i in 0..n {
+                            verify_window(
+                                &out[i],
+                                first+i as u64,
+                                p,oldest
+                            );
+                        }
+
+                        windows+=n as u64;
+                        pinned_windows+=n as u64;
+
+                        first+=n as u64;
+                    }
+
+                    assert_eq!(
+                        core.cognitive_context_inspect()
+                            .unwrap(),
+                        directory
+                    );
+
+                    core.cognitive_turn_end()
+                        .unwrap();
+                }
+
+                configurations+=1;
+            }
+
+            println!(
+                "HARP_PREFIX_ALIGNMENT_PASS alignment={}",
+                alignment
+            );
+        }
+
+        assert_eq!(configurations,168);
+        assert_eq!(seals,168);
+        assert_eq!(transactions,21504);
+        assert_eq!(stale_refusals,21672);
+        assert_eq!(repeated_seal_refusals,168);
+        assert_eq!(exhausted_seal_refusals,168);
+
+        assert!(wraps>0);
+        assert!(retired_refusals>0);
+        assert!(pinned_windows>1_000_000);
+
+        println!("HARP_PREFIX_CONFIGURATIONS={}",
+                 configurations);
+        println!("HARP_PREFIX_SEALS={}",seals);
+        println!("HARP_PREFIX_ROLLING_TRANSACTIONS={}",
+                 transactions);
+        println!("HARP_PREFIX_ROLLING_PAGES={}",
+                 rolling_pages);
+        println!("HARP_PREFIX_ROLLING_WRAPS={}",
+                 wraps);
+        println!("HARP_PREFIX_WINDOWS={}",windows);
+        println!("HARP_PREFIX_PINNED_WINDOWS={}",
+                 pinned_windows);
+        println!("HARP_PREFIX_TOKEN_POSITIONS={}",
+                 windows*34);
+        println!("HARP_PREFIX_STALE_REFUSALS={}",
+                 stale_refusals);
+        println!("HARP_PREFIX_REPEATED_SEAL_REFUSALS={}",
+                 repeated_seal_refusals);
+        println!("HARP_PREFIX_EXHAUSTED_SEAL_REFUSALS={}",
+                 exhausted_seal_refusals);
+        println!("HARP_PREFIX_RETIRED_REFUSALS={}",
+                 retired_refusals);
+
+        println!("HARP_PREFIX_LEDGER_PARITY=PASS");
+        println!("HARP_PREFIX_SEAL_DIRECTORY_CONSERVATION=PASS");
+        println!("HARP_PREFIX_SHARED_BOUNDARY_PAYLOAD=PASS");
+        println!("HARP_PREFIX_MODE_PARITY=PASS");
+        println!("HARP_PREFIX_TOKEN_ORACLE=PASS");
+        println!("HARP_AUTHENTICATED_LIVE_PREFIX=PASS");
+    }
+
+    #[test]
     fn m2i3b1c_adversarial_context_owner(){
 
         fn owner(nonce:u8,extra:u64)->Core{
@@ -25516,6 +27643,2435 @@ let initial=core.cognitive_coordinate().unwrap();
 
         println!("OWNER_ADVERSARIAL_CONTEXT_QUAL=PASS");
     }
+
+
+    #[test]
+    fn harp_retirement_resource_closure_r3c4e0e4e() {
+        fn owner(nonce:u8,extra:u64)->Core{
+            let mut core=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[nonce;32],
+                operator_label:[1;32],
+                runtime_label:[2;32]
+            }).unwrap();
+
+            core.open().unwrap();
+
+            let _=source(&mut core);
+
+            let plan=core.cognitive_residency_plan(
+                16,16,32
+            ).unwrap();
+
+            let ceiling=plan.total_bytes
+                .checked_add(extra).unwrap();
+
+            assert!(ceiling<=RESIDENCY_MAX_BYTES);
+
+            core.cognitive_attach_resident(
+                16,16,32,
+                ResidencyTier::Warm,
+                ResidencyDomain::Ram,
+                ceiling
+            ).unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            core
+        }
+
+        fn delta(
+            before: Budget,
+            after: Budget,
+            reads: u64
+        ) {
+            for i in 0..12 {
+                assert_eq!(
+                    after.0[i],
+                    before.0[i] +
+                        if i == 5 { reads } else { 0 },
+                    "ledger dimension {}", i
+                );
+            }
+        }
+
+        let mut lifecycles = 0u64;
+        let mut empty = 0u64;
+        let mut pinned_only = 0u64;
+        let mut partial = 0u64;
+        let mut wrapped = 0u64;
+        let mut publications = 0u64;
+        let mut reclaimed = 0u64;
+        let mut budget_refusals = 0u64;
+        let mut foreign_refusals = 0u64;
+        let mut raw_refusals = 0u64;
+        let mut stale_refusals = 0u64;
+        let mut ledger_checks = 0u64;
+        let mut reactivations = 0u64;
+
+        for alignment in 0..28u32 {
+            for mode in 0..4u32 {
+                let p = 28 + alignment;
+                let rolling = 86u32;
+                let capacity = p + rolling;
+
+                let mut core = owner(
+                    40 + alignment as u8,
+                    2_000_000
+                );
+
+                let mut foreign = owner(
+                    100 + alignment as u8,
+                    2_000_000
+                );
+
+                let c = core
+                    .cognitive_coordinate()
+                    .unwrap();
+
+                let fc = foreign
+                    .cognitive_coordinate()
+                    .unwrap();
+
+                core.cognitive_harp_activate(
+                    &c, capacity
+                ).unwrap();
+
+                foreign.cognitive_harp_activate(
+                    &fc, capacity
+                ).unwrap();
+
+                let fs = foreign
+                    .cognitive_harp_sample(&fc)
+                    .unwrap();
+
+                let mut end = 0u64;
+                let mut tokens = [0u16; 1024];
+
+                if mode != 0 {
+                    while end < p as u64 {
+                        let n = (
+                            p as u64 - end
+                        ).min(32) as usize;
+
+                        for i in 0..n * 32 {
+                            tokens[i] =
+                                ((end * 32 + i as u64)
+                                    % 259) as u16;
+                        }
+
+                        let s = core
+                            .cognitive_harp_sample(&c)
+                            .unwrap();
+
+                        core.cognitive_harp_append(
+                            &c, &s, &tokens[..n * 32]
+                        ).unwrap();
+
+                        end += n as u64;
+                    }
+
+                    let s = core
+                        .cognitive_harp_sample(&c)
+                        .unwrap();
+
+                    core.cognitive_harp_seal(
+                        &c, &s, p
+                    ).unwrap();
+
+                    let extra = match mode {
+                        1 => 0u64,
+                        2 => 31u64,
+                        3 => rolling as u64 * 2 + 17,
+                        _ => unreachable!(),
+                    };
+
+                    let target = end + extra;
+
+                    while end < target {
+                        let n = (
+                            target - end
+                        ).min(32) as usize;
+
+                        for i in 0..n * 32 {
+                            tokens[i] =
+                                ((end * 32 + i as u64)
+                                    % 259) as u16;
+                        }
+
+                        let s = core
+                            .cognitive_harp_sample(&c)
+                            .unwrap();
+
+                        core.cognitive_harp_append(
+                            &c, &s, &tokens[..n * 32]
+                        ).unwrap();
+
+                        end += n as u64;
+                    }
+                }
+
+                let logical_resident = match mode {
+                    0 => 0,
+                    1 => p,
+                    2 => p + 31,
+                    3 => capacity,
+                    _ => unreachable!(),
+                };
+
+                let expected_pages =
+                    (logical_resident + 27) / 28;
+
+                let directory = core
+                    .cognitive_context_inspect()
+                    .unwrap();
+
+                assert_eq!(
+                    directory.resident_pages,
+                    expected_pages
+                );
+
+                let s = core
+                    .cognitive_harp_sample(&c)
+                    .unwrap();
+
+                let before = core
+                    .cognitive_usage()
+                    .unwrap();
+
+                // Foreign snapshot against the
+                // authenticated local coordinate.
+                assert_eq!(
+                    core.cognitive_harp_retire_begin(
+                        &c, &fs
+                    ).err(),
+                    Some(752)
+                );
+
+                delta(
+                    before,
+                    core.cognitive_usage().unwrap(),
+                    0
+                );
+
+                assert_eq!(
+                    core.cognitive_context_inspect()
+                        .unwrap(),
+                    directory
+                );
+
+                foreign_refusals += 1;
+                ledger_checks += 1;
+
+                // Foreign coordinate must also
+                // be refused.
+                assert!(
+                    core.cognitive_harp_retire_begin(
+                        &fc, &s
+                    ).is_err()
+                );
+
+                delta(
+                    before,
+                    core.cognitive_usage().unwrap(),
+                    0
+                );
+
+                foreign_refusals += 1;
+                ledger_checks += 1;
+
+                // Exhaust admission using only
+                // the mandatory sample charge.
+                core.cognitive_turn_end().unwrap();
+
+                let mut limited = read_budget();
+                limited.0[5] = 1;
+
+                core.cognitive_turn_start(
+                    &limited
+                ).unwrap();
+
+                let c = core
+                    .cognitive_coordinate()
+                    .unwrap();
+
+                let s = core
+                    .cognitive_harp_sample(&c)
+                    .unwrap();
+
+                let before = core
+                    .cognitive_usage()
+                    .unwrap();
+
+                assert_eq!(
+                    core.cognitive_harp_retire_begin(
+                        &c, &s
+                    ).err(),
+                    Some(308)
+                );
+
+                delta(
+                    before,
+                    core.cognitive_usage().unwrap(),
+                    0
+                );
+
+                assert_eq!(
+                    core.cognitive_context_inspect()
+                        .unwrap(),
+                    directory
+                );
+
+                budget_refusals += 1;
+                ledger_checks += 1;
+
+                core.cognitive_turn_end().unwrap();
+
+                core.cognitive_turn_start(
+                    &read_budget()
+                ).unwrap();
+
+                let c = core
+                    .cognitive_coordinate()
+                    .unwrap();
+
+                let old = core
+                    .cognitive_harp_sample(&c)
+                    .unwrap();
+
+                let before = core
+                    .cognitive_usage()
+                    .unwrap();
+
+                core.cognitive_harp_retire_begin(
+                    &c, &old
+                ).unwrap();
+
+                delta(
+                    before,
+                    core.cognitive_usage().unwrap(),
+                    1
+                );
+
+                ledger_checks += 1;
+
+                assert_eq!(
+                    core.cognitive_context_inspect()
+                        .unwrap(),
+                    directory
+                );
+
+                let mut remaining = expected_pages;
+
+                while remaining > 0 {
+                    let stats = core
+                        .cognitive_context_inspect()
+                        .unwrap();
+
+                    assert_eq!(
+                        stats.resident_pages,
+                        remaining
+                    );
+
+                    let before = core
+                        .cognitive_usage()
+                        .unwrap();
+
+                    let raw=[0x37u8;1024];
+assert_eq!(
+                core.cognitive_context_publish(
+                    &c,stats.revision,0,&raw
+                ).err(),
+                Some(306)
+            );
+assert_eq!(
+                core.cognitive_context_remove(
+                    &c,stats.revision,0
+                ).err(),
+                Some(306)
+            );
+assert_eq!(
+                core.cognitive_context_apply(
+                    &c,stats.revision,&[]
+                ).err(),
+                Some(306)
+            );
+raw_refusals+=3;
+
+                    delta(
+                        before,
+                        core.cognitive_usage().unwrap(),
+                        0
+                    );
+
+                    ledger_checks += 1;
+
+                    assert_eq!(
+                        core.cognitive_context_inspect()
+                            .unwrap(),
+                        stats
+                    );
+
+                    assert!(
+                        core.cognitive_harp_retire_step(
+                            &fc, 1
+                        ).is_err()
+                    );
+
+                    delta(
+                        before,
+                        core.cognitive_usage().unwrap(),
+                        0
+                    );
+
+                    foreign_refusals += 1;
+                    ledger_checks += 1;
+
+                    // Zero-read budget: physical
+                    // retirement must not progress.
+                    core.cognitive_turn_end().unwrap();
+
+                    let mut limited = read_budget();
+                    limited.0[5] = 0;
+
+                    core.cognitive_turn_start(
+                        &limited
+                    ).unwrap();
+
+                    let c = core
+                        .cognitive_coordinate()
+                        .unwrap();
+
+                    let before = core
+                        .cognitive_usage()
+                        .unwrap();
+
+                    assert_eq!(
+                        core.cognitive_harp_retire_step(
+                            &c, 1
+                        ).err(),
+                        Some(308)
+                    );
+
+                    delta(
+                        before,
+                        core.cognitive_usage().unwrap(),
+                        0
+                    );
+
+                    assert_eq!(
+                        core.cognitive_context_inspect()
+                            .unwrap(),
+                        stats
+                    );
+
+                    budget_refusals += 1;
+                    ledger_checks += 1;
+
+                    core.cognitive_turn_end().unwrap();
+
+                    core.cognitive_turn_start(
+                        &read_budget()
+                    ).unwrap();
+
+                    let c = core
+                        .cognitive_coordinate()
+                        .unwrap();
+
+                    let before = core
+                        .cognitive_usage()
+                        .unwrap();
+
+                    // Deliberately use a small
+                    // quantum to exercise partial
+                    // retirement repeatedly.
+                    let q = 2u32;
+                    let count = remaining.min(q);
+
+                    let m = core
+                        .cognitive_harp_retire_step(
+                            &c, q
+                        ).unwrap();
+
+                    delta(
+                        before,
+                        core.cognitive_usage().unwrap(),
+                        count as u64
+                    );
+
+                    ledger_checks += 1;
+
+                    remaining -= count;
+
+                    assert_eq!(m.reclaimed, count);
+                    assert_eq!(m.remaining, remaining);
+                    assert_eq!(
+                        m.complete,
+                        u32::from(remaining == 0)
+                    );
+
+                    let after = core
+                        .cognitive_context_inspect()
+                        .unwrap();
+
+                    assert_eq!(
+                        after.revision,
+                        stats.revision + 1
+                    );
+
+                    assert_eq!(
+                        after.resident_pages,
+                        remaining
+                    );
+
+                    assert!(
+                        after.metadata_bytes <=
+                        stats.metadata_bytes
+                    );
+
+                    reclaimed += count as u64;
+                    publications += 1;
+                }
+
+                let c = core
+                    .cognitive_coordinate()
+                    .unwrap();
+
+                let final_stats = core
+                    .cognitive_context_inspect()
+                    .unwrap();
+
+                assert_eq!(
+                    final_stats.resident_pages, 0
+                );
+
+                assert_eq!(
+                    final_stats.allocated_leaves, 0
+                );
+
+                core.cognitive_harp_activate(
+                    &c, capacity
+                ).unwrap();
+
+                let before = core
+                    .cognitive_usage()
+                    .unwrap();
+
+                assert!(
+                    core.cognitive_harp_retire_begin(
+                        &c, &old
+                    ).is_err()
+                );
+
+                delta(
+                    before,
+                    core.cognitive_usage().unwrap(),
+                    0
+                );
+
+                stale_refusals += 1;
+                ledger_checks += 1;
+
+                let fresh = core
+                    .cognitive_harp_sample(&c)
+                    .unwrap();
+
+                core.cognitive_harp_append(
+                    &c, &fresh, &[258u16; 32]
+                ).unwrap();
+
+                let fresh = core
+                    .cognitive_harp_sample(&c)
+                    .unwrap();
+
+                let mut out = [
+                    harp_native_ffi::Window::SENTINEL
+                ];
+
+                core.cognitive_harp_consume(
+                    &c, &fresh, &[0], 2, &mut out
+                ).unwrap();
+
+                assert_eq!(
+                    &out[0].token[2..],
+                    &[258u16; 32]
+                );
+
+                assert_eq!(
+                    &out[0].valid[..2],
+                    &[0u8; 2]
+                );
+
+                assert_eq!(
+                    &out[0].valid[2..],
+                    &[1u8; 32]
+                );
+
+                match mode {
+                    0 => empty += 1,
+                    1 => pinned_only += 1,
+                    2 => partial += 1,
+                    3 => wrapped += 1,
+                    _ => unreachable!(),
+                }
+
+                lifecycles += 1;
+                reactivations += 1;
+            }
+
+            println!(
+                "HARP_RETIREMENT_ALIGNMENT_PASS={}",
+                alignment
+            );
+        }
+
+        assert_eq!(lifecycles, 112);
+        assert_eq!(empty, 28);
+        assert_eq!(pinned_only, 28);
+        assert_eq!(partial, 28);
+        assert_eq!(wrapped, 28);
+        assert_eq!(reactivations, 112);
+
+        assert_eq!(
+            budget_refusals,
+            lifecycles + publications
+        );
+
+        assert_eq!(
+            foreign_refusals,
+            lifecycles * 2 + publications
+        );
+
+        assert_eq!(stale_refusals, lifecycles);
+
+        println!("HARP_RETIREMENT_LIFECYCLES={}",lifecycles);
+        println!("HARP_RETIREMENT_EMPTY={}",empty);
+        println!("HARP_RETIREMENT_PINNED_ONLY={}",pinned_only);
+        println!("HARP_RETIREMENT_PARTIAL={}",partial);
+        println!("HARP_RETIREMENT_WRAPPED={}",wrapped);
+        println!("HARP_RETIREMENT_PUBLICATIONS={}",publications);
+        println!("HARP_RETIREMENT_RECLAIMED={}",reclaimed);
+        println!("HARP_RETIREMENT_BUDGET_REFUSALS={}",budget_refusals);
+        println!("HARP_RETIREMENT_FOREIGN_REFUSALS={}",foreign_refusals);
+        println!("HARP_RETIREMENT_RAW_REFUSALS={}",raw_refusals);
+        println!("HARP_RETIREMENT_STALE_REFUSALS={}",stale_refusals);
+        println!("HARP_RETIREMENT_LEDGER_CHECKS={}",ledger_checks);
+        println!("HARP_RETIREMENT_REACTIVATIONS={}",reactivations);
+
+        println!("HARP_RETIREMENT_LEDGER_PARITY=PASS");
+        println!("HARP_RETIREMENT_DIRECTORY_PARITY=PASS");
+        println!("HARP_RETIREMENT_FOREIGN_EXCLUSION=PASS");
+        println!("HARP_RETIREMENT_RESOURCE_CLOSURE=PASS");
+    }
+
+
+
+    #[test]
+    fn harp_full_capacity_live_lifecycle_r3c4e0f1() {
+        fn owner(nonce:u8,extra:u64)->Core{
+            let mut core=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[nonce;32],
+                operator_label:[1;32],
+                runtime_label:[2;32]
+            }).unwrap();
+
+            core.open().unwrap();
+
+            let _=source(&mut core);
+
+            let plan=core.cognitive_residency_plan(
+                16,16,32
+            ).unwrap();
+
+            let ceiling=plan.total_bytes
+                .checked_add(extra).unwrap();
+
+            assert!(ceiling<=RESIDENCY_MAX_BYTES);
+
+            core.cognitive_attach_resident(
+                16,16,32,
+                ResidencyTier::Warm,
+                ResidencyDomain::Ram,
+                ceiling
+            ).unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            core
+        }
+
+        const PINNED: u64 = 16384;
+
+        fn symbol(page: u64, index: usize) -> u16 {
+            let mut x = page
+                .wrapping_mul(0x9e3779b97f4a7c15)
+                .wrapping_add(
+                    (index as u64)
+                        .wrapping_mul(0xbf58476d1ce4e5b9)
+                );
+
+            x ^= x >> 30;
+            x = x.wrapping_mul(
+                0xbf58476d1ce4e5b9
+            );
+            x ^= x >> 27;
+            x = x.wrapping_mul(
+                0x94d049bb133111eb
+            );
+            x ^= x >> 31;
+
+            (x % 259) as u16
+        }
+
+        fn delta(
+            before: Budget,
+            after: Budget,
+            reads: u64
+        ) {
+            for i in 0..12 {
+                assert_eq!(
+                    after.0[i],
+                    before.0[i] +
+                        if i == 5 { reads } else { 0 },
+                    "ledger dimension {}", i
+                );
+            }
+        }
+
+        fn next_turn(core: &mut Core) {
+            core.cognitive_turn_end().unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+        }
+
+        fn verify_window(
+            window: &harp_native_ffi::Window,
+            page: u64,
+            lower: u64
+        ) {
+            for i in 0..32usize {
+                assert_eq!(
+                    window.token[i+2],
+                    symbol(page,i),
+                    "page={} symbol={}",page,i
+                );
+
+                assert_eq!(window.valid[i+2],1);
+            }
+
+            if page == lower {
+                assert_eq!(
+                    &window.valid[..2],
+                    &[0u8;2]
+                );
+            } else {
+                assert_eq!(
+                    window.token[0],
+                    symbol(page-1,30)
+                );
+
+                assert_eq!(
+                    window.token[1],
+                    symbol(page-1,31)
+                );
+
+                assert_eq!(
+                    &window.valid[..2],
+                    &[1u8;2]
+                );
+            }
+        }
+
+        let mut total_ingress = 0u64;
+        let mut total_transactions = 0u64;
+        let mut total_windows = 0u64;
+        let mut total_positions = 0u64;
+        let mut total_reclaimed = 0u64;
+        let mut total_retirements = 0u64;
+
+        for (arm,capacity) in [
+            32768u64,
+            131072,
+            262144,
+            273437
+        ].into_iter().enumerate() {
+
+            // Test-fixture ceiling headroom, not
+            // additional allocated context backing.
+            let mut core = owner(
+                150 + arm as u8,
+                24 * 1024 * 1024
+            );
+
+            let c = core
+                .cognitive_coordinate()
+                .unwrap();
+
+            let empty_stats = core
+                .cognitive_context_inspect()
+                .unwrap();
+
+            assert_eq!(
+                empty_stats.resident_pages,0
+            );
+
+            let rolling = capacity-PINNED;
+
+            core.cognitive_harp_activate(
+                &c,capacity as u32
+            ).unwrap();
+
+            let mut input = [0u16;1024];
+            let mut end = 0u64;
+            let mut transactions = 0u64;
+            let mut windows = 0u64;
+            let mut retirements = 0u64;
+            let mut reclaimed = 0u64;
+
+            // Construct the prefix, seal it,
+            // fill the ring, then replace the
+            // entire rolling region twice.
+            let checkpoints = [
+                PINNED,
+                capacity,
+                capacity+rolling,
+                capacity+2*rolling
+            ];
+
+            for (stage,target) in
+                checkpoints.into_iter().enumerate()
+            {
+                while end < target {
+                    next_turn(&mut core);
+
+                    let c = core
+                        .cognitive_coordinate()
+                        .unwrap();
+
+                    let n = (
+                        target-end
+                    ).min(32) as usize;
+
+                    for j in 0..n {
+                        for i in 0..32usize {
+                            input[j*32+i] =
+                                symbol(end+j as u64,i);
+                        }
+                    }
+
+                    let s = core
+                        .cognitive_harp_sample(&c)
+                        .unwrap();
+
+                    let before = core
+                        .cognitive_usage()
+                        .unwrap();
+
+                    let m = core
+                        .cognitive_harp_append(
+                            &c,&s,&input[..n*32]
+                        ).unwrap();
+
+                    assert_eq!(
+                        m.logical_pages,n as u32
+                    );
+
+                    assert!(
+                        m.physical_pages>=1 &&
+                        m.physical_pages<=5
+                    );
+
+                    delta(
+                        before,
+                        core.cognitive_usage().unwrap(),
+                        2*m.physical_pages as u64
+                    );
+
+                    end += n as u64;
+                    transactions += 1;
+
+                    // Bounded positive readback
+                    // after every publication.
+                    let s = core
+                        .cognitive_harp_sample(&c)
+                        .unwrap();
+
+                    let oldest = if stage==0 {
+                        0
+                    } else {
+                        PINNED.max(end-(
+                            end.min(rolling)
+                        ))
+                    };
+
+                    let page = end-1;
+
+                    let lower = if page<PINNED {
+                        0
+                    } else {
+                        oldest
+                    };
+
+                    let mut out = [
+                        harp_native_ffi::Window::SENTINEL
+                    ];
+
+                    let before = core
+                        .cognitive_usage()
+                        .unwrap();
+
+                    let m = core
+                        .cognitive_harp_consume(
+                            &c,&s,&[page*32],0,&mut out
+                        ).unwrap();
+
+                    delta(
+                        before,
+                        core.cognitive_usage().unwrap(),
+                        m.owner_reads as u64
+                    );
+
+                    verify_window(
+                        &out[0],page,lower
+                    );
+
+                    windows += 1;
+                }
+
+                if stage==0 {
+                    let c = core
+                        .cognitive_coordinate()
+                        .unwrap();
+
+                    let s = core
+                        .cognitive_harp_sample(&c)
+                        .unwrap();
+
+                    let before = core
+                        .cognitive_context_inspect()
+                        .unwrap();
+
+                    core.cognitive_harp_seal(
+                        &c,&s,PINNED as u32
+                    ).unwrap();
+
+                    assert_eq!(
+                        core.cognitive_context_inspect()
+                            .unwrap(),
+                        before
+                    );
+
+                    continue;
+                }
+
+                let expected_physical =
+                    (capacity+27)/28;
+
+                let stats = core
+                    .cognitive_context_inspect()
+                    .unwrap();
+
+                assert_eq!(
+                    stats.resident_pages as u64,
+                    expected_physical
+                );
+
+                let oldest = end-rolling;
+
+                // Exhaustively verify every resident
+                // pinned and rolling logical page
+                // at each full-capacity checkpoint.
+                for (start,stop) in [
+                    (0,PINNED),
+                    (oldest,end)
+                ] {
+                    let mut cursor = start;
+
+                    while cursor < stop {
+                        next_turn(&mut core);
+
+                        let c = core
+                            .cognitive_coordinate()
+                            .unwrap();
+
+                        let s = core
+                            .cognitive_harp_sample(&c)
+                            .unwrap();
+
+                        let n = (
+                            stop-cursor
+                        ).min(32) as usize;
+
+                        let mut addresses =
+                            [0u64;32];
+
+                        for i in 0..n {
+                            addresses[i] =
+                                (cursor+i as u64)*32;
+                        }
+
+                        let mut out = [
+                            harp_native_ffi::Window::SENTINEL;
+                            32
+                        ];
+
+                        let mut reference = out;
+
+                        for mode in [0u32,2u32] {
+                            let before = core
+                                .cognitive_usage()
+                                .unwrap();
+
+                            let m = core
+                                .cognitive_harp_consume(
+                                    &c,
+                                    &s,
+                                    &addresses[..n],
+                                    mode,
+                                    &mut out
+                                ).unwrap();
+
+                            assert_eq!(
+                                m.windows,n as u32
+                            );
+
+                            delta(
+                                before,
+                                core.cognitive_usage()
+                                    .unwrap(),
+                                m.owner_reads as u64
+                            );
+
+                            for i in 0..n {
+                                verify_window(
+                                    &out[i],
+                                    cursor+i as u64,
+                                    start
+                                );
+                            }
+
+                            for i in n..32 {
+                                assert_eq!(
+                                    out[i],
+                                    harp_native_ffi::
+                                        Window::SENTINEL
+                                );
+                            }
+
+                            if mode==0 {
+                                reference=out;
+                            } else {
+                                assert_eq!(
+                                    out,reference
+                                );
+                            }
+
+                            windows += n as u64;
+                        }
+
+                        cursor += n as u64;
+                    }
+                }
+
+                assert_eq!(
+                    core.cognitive_context_inspect()
+                        .unwrap(),
+                    stats
+                );
+
+                // Retired rolling pages cannot
+                // be resurrected by their old
+                // absolute token addresses.
+                if oldest>PINNED {
+                    let c = core
+                        .cognitive_coordinate()
+                        .unwrap();
+
+                    let s = core
+                        .cognitive_harp_sample(&c)
+                        .unwrap();
+
+                    let mut out = [
+                        harp_native_ffi::Window::SENTINEL;
+                        2
+                    ];
+
+                    let before = core
+                        .cognitive_usage()
+                        .unwrap();
+
+                    assert_eq!(
+                        core.cognitive_harp_consume(
+                            &c,&s,
+                            &[0,(oldest-1)*32],
+                            2,&mut out
+                        ).err(),
+                        Some(402)
+                    );
+
+                    delta(
+                        before,
+                        core.cognitive_usage().unwrap(),
+                        0
+                    );
+
+                    assert_eq!(
+                        out,
+                        [
+                            harp_native_ffi::
+                                Window::SENTINEL;
+                            2
+                        ]
+                    );
+                }
+
+                println!(
+                    "FULL_CHECKPOINT capacity={} \
+                     stage={} end={} oldest={} \
+                     resident_physical={}",
+                    capacity,stage,end,oldest,
+                    stats.resident_pages
+                );
+            }
+
+            next_turn(&mut core);
+
+            let c = core
+                .cognitive_coordinate()
+                .unwrap();
+
+            let old = core
+                .cognitive_harp_sample(&c)
+                .unwrap();
+
+            let before = core
+                .cognitive_usage()
+                .unwrap();
+
+            core.cognitive_harp_retire_begin(
+                &c,&old
+            ).unwrap();
+
+            delta(
+                before,
+                core.cognitive_usage().unwrap(),
+                1
+            );
+
+            let mut remaining =
+                ((capacity+27)/28) as u32;
+
+            while remaining>0 {
+                next_turn(&mut core);
+
+                let c = core
+                    .cognitive_coordinate()
+                    .unwrap();
+
+                let stats = core
+                    .cognitive_context_inspect()
+                    .unwrap();
+
+                assert_eq!(
+                    stats.resident_pages,remaining
+                );
+
+                let count = remaining.min(256);
+
+                let before = core
+                    .cognitive_usage()
+                    .unwrap();
+
+                let m = core
+                    .cognitive_harp_retire_step(
+                        &c,256
+                    ).unwrap();
+
+                delta(
+                    before,
+                    core.cognitive_usage().unwrap(),
+                    count as u64
+                );
+
+                remaining -= count;
+
+                assert_eq!(m.reclaimed,count);
+                assert_eq!(m.remaining,remaining);
+                assert_eq!(
+                    m.complete,
+                    u32::from(remaining==0)
+                );
+
+                let after = core
+                    .cognitive_context_inspect()
+                    .unwrap();
+
+                assert_eq!(
+                    after.revision,
+                    stats.revision+1
+                );
+
+                assert_eq!(
+                    after.resident_pages,
+                    remaining
+                );
+
+                assert!(
+                    after.metadata_bytes <=
+                    stats.metadata_bytes
+                );
+
+                reclaimed += count as u64;
+                retirements += 1;
+            }
+
+            let final_stats = core
+                .cognitive_context_inspect()
+                .unwrap();
+
+            assert_eq!(
+                final_stats.resident_pages,0
+            );
+
+            assert_eq!(
+                final_stats.allocated_leaves,0
+            );
+
+            assert_eq!(
+                final_stats.metadata_bytes,
+                empty_stats.metadata_bytes
+            );
+
+            next_turn(&mut core);
+
+            let c = core
+                .cognitive_coordinate()
+                .unwrap();
+
+            core.cognitive_harp_activate(
+                &c,capacity as u32
+            ).unwrap();
+
+            let before = core
+                .cognitive_usage()
+                .unwrap();
+
+            assert!(
+                core.cognitive_harp_append(
+                    &c,&old,&[7u16;32]
+                ).is_err()
+            );
+
+            delta(
+                before,
+                core.cognitive_usage().unwrap(),
+                0
+            );
+
+            let fresh = core
+                .cognitive_harp_sample(&c)
+                .unwrap();
+
+            core.cognitive_harp_append(
+                &c,&fresh,&[258u16;32]
+            ).unwrap();
+
+            let fresh = core
+                .cognitive_harp_sample(&c)
+                .unwrap();
+
+            let mut out = [
+                harp_native_ffi::Window::SENTINEL
+            ];
+
+            core.cognitive_harp_consume(
+                &c,&fresh,&[0],2,&mut out
+            ).unwrap();
+
+            assert_eq!(
+                &out[0].token[2..],
+                &[258u16;32]
+            );
+
+            assert_eq!(
+                &out[0].valid[..2],
+                &[0u8;2]
+            );
+
+            assert_eq!(
+                &out[0].valid[2..],
+                &[1u8;32]
+            );
+
+            total_ingress += end*32;
+            total_transactions += transactions;
+            total_windows += windows;
+            total_positions += windows*34;
+            total_reclaimed += reclaimed;
+            total_retirements += retirements;
+
+            println!(
+                "FULL_PRESET capacity={} \
+                 ingress_tokens={} transactions={} \
+                 windows={} reclaimed={} \
+                 retirements={} final_metadata={} \
+                 status=PASS",
+                capacity,end*32,transactions,
+                windows,reclaimed,retirements,
+                final_stats.metadata_bytes
+            );
+        }
+
+        println!(
+            "FULL_INGRESS_TOKENS={}",total_ingress
+        );
+
+        println!(
+            "FULL_INGRESS_TRANSACTIONS={}",
+            total_transactions
+        );
+
+        println!(
+            "FULL_VERIFIED_WINDOWS={}",total_windows
+        );
+
+        println!(
+            "FULL_WINDOW_POSITIONS={}",total_positions
+        );
+
+        println!(
+            "FULL_RECLAIMED_PHYSICAL_PAGES={}",
+            total_reclaimed
+        );
+
+        println!(
+            "FULL_RETIREMENT_PUBLICATIONS={}",
+            total_retirements
+        );
+
+        println!("FULL_CAPACITY_PRESETS=4");
+        println!("FULL_PINNED_PAYLOAD_PARITY=PASS");
+        println!("FULL_ROLLING_PAYLOAD_PARITY=PASS");
+        println!("FULL_LEDGER_PARITY=PASS");
+        println!("FULL_MODE_PARITY=PASS");
+        println!("FULL_DIRECTORY_RECLAMATION=PASS");
+        println!("FULL_MONOTONIC_REACTIVATION=PASS");
+        println!("FULL_CAPACITY_LIVE_LIFECYCLE=PASS");
+    }
+
+
+
+    #[test]
+    fn harp_live_resource_boundary_r3c4e0f2b() {
+        fn owner(nonce:u8,extra:u64)->Core{
+            let mut core=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[nonce;32],
+                operator_label:[1;32],
+                runtime_label:[2;32]
+            }).unwrap();
+
+            core.open().unwrap();
+
+            let _=source(&mut core);
+
+            let plan=core.cognitive_residency_plan(
+                16,16,32
+            ).unwrap();
+
+            let ceiling=plan.total_bytes
+                .checked_add(extra).unwrap();
+
+            assert!(ceiling<=RESIDENCY_MAX_BYTES);
+
+            core.cognitive_attach_resident(
+                16,16,32,
+                ResidencyTier::Warm,
+                ResidencyDomain::Ram,
+                ceiling
+            ).unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            core
+        }
+
+        const PHYSICAL: u32 = 256;
+        const LOGICAL: u32 = PHYSICAL * 28;
+
+        fn next_turn(core: &mut Core) {
+            core.cognitive_turn_end().unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+        }
+
+        fn delta(
+            before: Budget,
+            after: Budget,
+            reads: u64
+        ) {
+            for i in 0..12 {
+                assert_eq!(
+                    after.0[i],
+                    before.0[i] +
+                        if i==5 { reads } else { 0 },
+                    "ledger dimension {}",i
+                );
+            }
+        }
+
+        fn residency_vector(
+            core: &mut Core
+        ) -> [usize;7] {
+            let r = core
+                .cognitive_context_residency()
+                .unwrap();
+
+            [
+                r.component_ceiling,
+                r.live_component,
+                r.backing_bytes,
+                r.metadata_bytes,
+                r.peak_component,
+                r.turn_bytes_used,
+                r.turn_bytes_limit
+            ]
+        }
+
+        fn raw_controls(
+            core: &mut Core
+        ) {
+            let c = core
+                .cognitive_coordinate()
+                .unwrap();
+
+            let stats = core
+                .cognitive_context_inspect()
+                .unwrap();
+
+            assert!(stats.resident_pages>0);
+
+            let before = core
+                .cognitive_usage()
+                .unwrap();
+
+            let residency =
+                residency_vector(core);
+
+            let bytes = [0x73u8;1024];
+
+            // Page zero is resident throughout
+            // descending suffix retirement until
+            // the final publication.
+            let publication = [
+                ContextBatchChange::publish(
+                    0,&bytes
+                )
+            ];
+
+            let retirement = [
+                ContextBatchChange::retire(0)
+            ];
+
+            assert_eq!(
+                core.cognitive_context_apply(
+                    &c,stats.revision,&publication
+                ).err(),
+                Some(306)
+            );
+
+            assert_eq!(
+                core.cognitive_context_apply(
+                    &c,stats.revision,&retirement
+                ).err(),
+                Some(306)
+            );
+
+            assert_eq!(
+                core.cognitive_context_inspect()
+                    .unwrap(),
+                stats
+            );
+
+            assert_eq!(
+                residency_vector(core),
+                residency
+            );
+
+            delta(
+                before,
+                core.cognitive_usage().unwrap(),
+                0
+            );
+        }
+
+        // Fill exactly 256 physical pages through
+        // authenticated HARP ingress.
+        //
+        // A 28-page ingress quantum aligns with
+        // one complete physical page and limits
+        // the transient ingress staging peak.
+        fn fill(core: &mut Core) -> bool {
+            let c = core
+                .cognitive_coordinate()
+                .unwrap();
+
+            core.cognitive_harp_activate(
+                &c,LOGICAL
+            ).unwrap();
+
+            let input = [17u16;896];
+
+            for _ in 0..PHYSICAL {
+                next_turn(core);
+
+                let c = core
+                    .cognitive_coordinate()
+                    .unwrap();
+
+                let s = core
+                    .cognitive_harp_sample(&c)
+                    .unwrap();
+
+                match core.cognitive_harp_append(
+                    &c,&s,&input
+                ) {
+                    Ok(m) => {
+                        assert_eq!(
+                            m.logical_pages,28
+                        );
+
+                        assert_eq!(
+                            m.physical_pages,1
+                        );
+                    }
+
+                    Err(309) => return false,
+
+                    Err(other) => panic!(
+                        "Unexpected ingress refusal {}",
+                        other
+                    )
+                }
+            }
+
+            let stats = core
+                .cognitive_context_inspect()
+                .unwrap();
+
+            assert_eq!(
+                stats.resident_pages,PHYSICAL
+            );
+
+            assert_eq!(
+                core.cognitive_context_residency()
+                    .unwrap().backing_bytes,
+                PHYSICAL as usize * 1024
+            );
+
+            true
+        }
+
+        // Positive control: these exact nonempty
+        // batches are valid outside HARP authority.
+        {
+            let mut core = owner(
+                179,2*1024*1024
+            );
+
+            let c = core
+                .cognitive_coordinate()
+                .unwrap();
+
+            let bytes = [0x73u8;1024];
+
+            let stats = core
+                .cognitive_context_inspect()
+                .unwrap();
+
+            core.cognitive_context_apply(
+                &c,stats.revision,
+                &[ContextBatchChange::publish(
+                    0,&bytes
+                )]
+            ).unwrap();
+
+            let stats = core
+                .cognitive_context_inspect()
+                .unwrap();
+
+            assert_eq!(
+                stats.resident_pages,1
+            );
+
+            core.cognitive_context_apply(
+                &c,stats.revision,
+                &[ContextBatchChange::retire(0)]
+            ).unwrap();
+
+            assert_eq!(
+                core.cognitive_context_inspect()
+                    .unwrap().resident_pages,
+                0
+            );
+
+            println!(
+                "RESOURCE_VALID_BATCH_POSITIVE=PASS"
+            );
+        }
+
+        // Establish the relationship between the
+        // fixture's extra allowance and the actual
+        // installed component ceiling.
+        let generous = 2*1024*1024u64;
+
+        let (base_ceiling,required_peak) = {
+            let mut core = owner(180,generous);
+
+            assert!(fill(&mut core));
+
+            let r = core
+                .cognitive_context_residency()
+                .unwrap();
+
+            assert!(
+                r.component_ceiling as u64
+                    >= generous
+            );
+
+            (
+                r.component_ceiling as u64
+                    - generous,
+                r.peak_component as u64
+            )
+        };
+
+        assert!(required_peak>=base_ceiling);
+
+        let calibrated_extra =
+            required_peak-base_ceiling;
+
+        println!(
+            "RESOURCE_BASE_CEILING={}",
+            base_ceiling
+        );
+
+        println!(
+            "RESOURCE_REQUIRED_INGRESS_PEAK={}",
+            required_peak
+        );
+
+        println!(
+            "RESOURCE_CALIBRATED_EXTRA={}",
+            calibrated_extra
+        );
+
+        // Verify that the calibrated ceiling
+        // really admits the same ingress workload.
+        let mut core = owner(
+            181,calibrated_extra
+        );
+
+        assert!(fill(&mut core));
+
+        let resident = core
+            .cognitive_context_residency()
+            .unwrap();
+
+        assert_eq!(
+            resident.component_ceiling as u64,
+            required_peak
+        );
+
+        assert_eq!(
+            resident.peak_component as u64,
+            required_peak
+        );
+
+        println!(
+            "RESOURCE_FULL_LIVE_COMPONENT={}",
+            resident.live_component
+        );
+
+        println!(
+            "RESOURCE_FULL_COMPONENT_CEILING={}",
+            resident.component_ceiling
+        );
+
+        println!(
+            "RESOURCE_FULL_RETIREMENT_HEADROOM={}",
+            resident.component_ceiling
+                - resident.live_component
+        );
+
+        // One byte below the observed required
+        // ingress peak must refuse the workload.
+        if calibrated_extra>0 {
+            let mut control = owner(
+                182,calibrated_extra-1
+            );
+
+            assert!(!fill(&mut control));
+
+            println!(
+                "RESOURCE_INGRESS_BOUNDARY=PASS"
+            );
+        } else {
+            println!(
+                "RESOURCE_INGRESS_BOUNDARY=NOT_APPLICABLE"
+            );
+        }
+
+        next_turn(&mut core);
+
+        raw_controls(&mut core);
+
+        println!(
+            "RESOURCE_ACTIVE_RAW_BATCH_EXCLUSION=PASS"
+        );
+
+        let c = core
+            .cognitive_coordinate()
+            .unwrap();
+
+        let s = core
+            .cognitive_harp_sample(&c)
+            .unwrap();
+
+        let before = core
+            .cognitive_usage()
+            .unwrap();
+
+        core.cognitive_harp_retire_begin(
+            &c,&s
+        ).unwrap();
+
+        delta(
+            before,
+            core.cognitive_usage().unwrap(),
+            1
+        );
+
+        raw_controls(&mut core);
+
+        println!(
+            "RESOURCE_RETIRING_RAW_BATCH_EXCLUSION=PASS"
+        );
+
+        next_turn(&mut core);
+
+        let c = core
+            .cognitive_coordinate()
+            .unwrap();
+
+        let before_stats = core
+            .cognitive_context_inspect()
+            .unwrap();
+
+        let before_usage = core
+            .cognitive_usage()
+            .unwrap();
+
+        let before_residency =
+            residency_vector(&mut core);
+
+        let mut remaining = PHYSICAL;
+        let mut publications = 0u32;
+        let mut ceiling_refusals = 0u32;
+
+        match core.cognitive_harp_retire_step(
+            &c,256
+        ) {
+            Ok(m) => {
+                assert_eq!(
+                    m.reclaimed,PHYSICAL
+                );
+
+                assert_eq!(m.remaining,0);
+                assert_eq!(m.complete,1);
+
+                delta(
+                    before_usage,
+                    core.cognitive_usage().unwrap(),
+                    PHYSICAL as u64
+                );
+
+                remaining=0;
+                publications+=1;
+
+                println!(
+                    "RESOURCE_LARGE_QUANTUM=ADMITTED"
+                );
+
+                println!(
+                    "RESOURCE_CEILING_REFUSAL=NOT_OBSERVED"
+                );
+            }
+
+            Err(309) => {
+                ceiling_refusals+=1;
+
+                assert_eq!(
+                    core.cognitive_context_inspect()
+                        .unwrap(),
+                    before_stats
+                );
+
+                assert_eq!(
+                    residency_vector(&mut core),
+                    before_residency
+                );
+
+                delta(
+                    before_usage,
+                    core.cognitive_usage().unwrap(),
+                    0
+                );
+
+                println!(
+                    "RESOURCE_LARGE_QUANTUM=REFUSED"
+                );
+
+                println!(
+                    "RESOURCE_CEILING_REFUSAL=PASS"
+                );
+
+                println!(
+                    "RESOURCE_CEILING_CONSERVATION=PASS"
+                );
+            }
+
+            Err(other) => panic!(
+                "Unexpected retirement refusal {}",
+                other
+            )
+        }
+
+        // Bounded quantum reduction. This is
+        // qualification policy, not a new
+        // production governor implementation.
+        let mut quantum=128u32;
+        let mut first_progress=0u32;
+
+        while remaining>0 {
+            next_turn(&mut core);
+
+            let c = core
+                .cognitive_coordinate()
+                .unwrap();
+
+            let stats = core
+                .cognitive_context_inspect()
+                .unwrap();
+
+            let before = core
+                .cognitive_usage()
+                .unwrap();
+
+            let residency =
+                residency_vector(&mut core);
+
+            let expected =
+                remaining.min(quantum);
+
+            match core.cognitive_harp_retire_step(
+                &c,quantum
+            ) {
+                Ok(m) => {
+                    assert_eq!(
+                        m.reclaimed,expected
+                    );
+
+                    remaining-=expected;
+                    publications+=1;
+
+                    assert_eq!(
+                        m.remaining,remaining
+                    );
+
+                    assert_eq!(
+                        m.complete,
+                        u32::from(remaining==0)
+                    );
+
+                    delta(
+                        before,
+                        core.cognitive_usage().unwrap(),
+                        expected as u64
+                    );
+
+                    let after = core
+                        .cognitive_context_inspect()
+                        .unwrap();
+
+                    assert_eq!(
+                        after.revision,
+                        stats.revision+1
+                    );
+
+                    assert_eq!(
+                        after.resident_pages,
+                        remaining
+                    );
+
+                    if first_progress==0 {
+                        first_progress=expected;
+
+                        println!(
+                            "RESOURCE_FIRST_ADMITTED_QUANTUM={}",
+                            expected
+                        );
+                    }
+
+                    if remaining>0 {
+                        raw_controls(&mut core);
+                    }
+
+                    // Reclaimed backing may permit
+                    // a larger subsequent quantum.
+                    quantum=256;
+                }
+
+                Err(309) => {
+                    ceiling_refusals+=1;
+
+                    assert_eq!(
+                        core.cognitive_context_inspect()
+                            .unwrap(),
+                        stats
+                    );
+
+                    assert_eq!(
+                        residency_vector(&mut core),
+                        residency
+                    );
+
+                    delta(
+                        before,
+                        core.cognitive_usage().unwrap(),
+                        0
+                    );
+
+                    assert!(
+                        quantum>1,
+                        "Single-page retirement \
+                         cannot make progress"
+                    );
+
+                    quantum/=2;
+                }
+
+                Err(other) => panic!(
+                    "Unexpected adaptive refusal {}",
+                    other
+                )
+            }
+        }
+
+        let final_stats = core
+            .cognitive_context_inspect()
+            .unwrap();
+
+        let final_residency = core
+            .cognitive_context_residency()
+            .unwrap();
+
+        assert_eq!(
+            final_stats.resident_pages,0
+        );
+
+        assert_eq!(
+            final_stats.allocated_leaves,0
+        );
+
+        assert_eq!(
+            final_residency.backing_bytes,0
+        );
+
+        assert!(
+            final_residency.peak_component
+                <= final_residency.component_ceiling
+        );
+
+        next_turn(&mut core);
+
+        let c = core
+            .cognitive_coordinate()
+            .unwrap();
+
+        core.cognitive_harp_activate(
+            &c,LOGICAL
+        ).unwrap();
+
+        assert!(
+            core.cognitive_harp_append(
+                &c,&s,&[17u16;32]
+            ).is_err()
+        );
+
+        let fresh = core
+            .cognitive_harp_sample(&c)
+            .unwrap();
+
+        core.cognitive_harp_append(
+            &c,&fresh,&[258u16;32]
+        ).unwrap();
+
+        let fresh = core
+            .cognitive_harp_sample(&c)
+            .unwrap();
+
+        let mut out = [
+            harp_native_ffi::Window::SENTINEL
+        ];
+
+        core.cognitive_harp_consume(
+            &c,&fresh,&[0],0,&mut out
+        ).unwrap();
+
+        assert_eq!(
+            &out[0].token[2..],
+            &[258u16;32]
+        );
+
+        println!(
+            "RESOURCE_RECLAIMED_PHYSICAL={}",
+            PHYSICAL
+        );
+
+        println!(
+            "RESOURCE_RETIREMENT_PUBLICATIONS={}",
+            publications
+        );
+
+        println!(
+            "RESOURCE_CEILING_REFUSALS={}",
+            ceiling_refusals
+        );
+
+        println!(
+            "RESOURCE_FINAL_METADATA={}",
+            final_stats.metadata_bytes
+        );
+
+        println!("RESOURCE_VALID_RAW_BATCH=PASS");
+        println!("RESOURCE_RECLAMATION=PASS");
+        println!("RESOURCE_REACTIVATION=PASS");
+        println!("RESOURCE_LEDGER_PARITY=PASS");
+        println!("RESOURCE_DIRECTORY_PARITY=PASS");
+        println!("RESOURCE_PEAK_CEILING_PARITY=PASS");
+        println!("RESOURCE_BOUNDARY_FIXTURE=PASS");
+    }
+
+
+
+    #[test]
+    fn recurrent_embedded_exact_residency_boundary_r4p1() {
+        for shortfall in [1u64, 76_048u64, 0u64] {
+            let mut core = Core::new(SessionTemplate {
+                capacity: 16,
+                nonce_seed: [173; 32],
+                operator_label: [1; 32],
+                runtime_label: [2; 32],
+            }).unwrap();
+
+            core.open().unwrap();
+            let _ = source(&mut core);
+
+            let plan = core
+                .cognitive_residency_plan(16, 16, 32)
+                .unwrap();
+
+            let ceiling = plan.total_bytes
+                .checked_sub(shortfall)
+                .unwrap();
+
+            let result = core.cognitive_attach_resident(
+                16, 16, 32,
+                ResidencyTier::Warm,
+                ResidencyDomain::Ram,
+                ceiling,
+            );
+
+            if shortfall == 0 {
+                assert!(result.is_ok(),
+                    "exact planned ceiling refused");
+            } else {
+                assert_eq!(
+                    result.err(),
+                    Some(309),
+                    "undersized ceiling must refuse"
+                );
+
+                assert!(
+                    core.cognitive_attach_resident(
+                        16, 16, 32,
+                        ResidencyTier::Warm,
+                        ResidencyDomain::Ram,
+                        plan.total_bytes,
+                    ).is_ok(),
+                    "refusal must preserve retry eligibility"
+                );
+            }
+
+            println!(
+                "R4P1_BOUNDARY shortfall={} planned={} PASS",
+                shortfall, plan.total_bytes
+            );
+        }
+    }
+
+    #[test]
+    fn harp_authenticated_live_retirement_r3c4e0e4d() {
+        fn owner(nonce:u8,extra:u64)->Core{
+            let mut core=Core::new(SessionTemplate{
+                capacity:16,
+                nonce_seed:[nonce;32],
+                operator_label:[1;32],
+                runtime_label:[2;32]
+            }).unwrap();
+
+            core.open().unwrap();
+
+            let _=source(&mut core);
+
+            let plan=core.cognitive_residency_plan(
+                16,16,32
+            ).unwrap();
+
+            let ceiling=plan.total_bytes
+                .checked_add(extra).unwrap();
+
+            assert!(ceiling<=RESIDENCY_MAX_BYTES);
+
+            core.cognitive_attach_resident(
+                16,16,32,
+                ResidencyTier::Warm,
+                ResidencyDomain::Ram,
+                ceiling
+            ).unwrap();
+
+            core.cognitive_turn_start(
+                &read_budget()
+            ).unwrap();
+
+            core
+        }
+
+        assert_eq!(
+            std::mem::size_of::<
+                harp_native_ffi::RetirementMetrics
+            >(),
+            16
+        );
+
+        let mut lifecycles = 0u64;
+        let mut publications = 0u64;
+        let mut reclaimed = 0u64;
+        let mut refusals = 0u64;
+        let mut reactivations = 0u64;
+        let mut turn_boundaries = 0u64;
+
+        for (case, slots) in [
+            1u32, 27, 28, 29, 57, 86,
+            113, 256, 513, 1024
+        ].into_iter().enumerate() {
+            for quantum in [
+                1u32, 2, 5, 16, 32, 256
+            ] {
+                let mut core = owner(
+                    (case + 31) as u8,
+                    2_000_000
+                );
+
+                let c = core
+                    .cognitive_coordinate()
+                    .unwrap();
+
+                core.cognitive_harp_activate(
+                    &c, slots
+                ).unwrap();
+
+                let mut end = 0u64;
+
+                // Populate the entire ring and wrap it.
+                let total = slots as u64 * 2 + 1;
+
+                while end < total {
+                    let pages = (
+                        total - end
+                    ).min(32).min(slots as u64);
+
+                    let tokens: Vec<u16> =
+                        (0..pages * 32)
+                        .map(|i| {
+                            ((end * 32 + i) % 259)
+                                as u16
+                        })
+                        .collect();
+
+                    let snapshot = core
+                        .cognitive_harp_sample(&c)
+                        .unwrap();
+
+                    core.cognitive_harp_append(
+                        &c, &snapshot, &tokens
+                    ).unwrap();
+
+                    end += pages;
+                }
+
+                let snapshot = core
+                    .cognitive_harp_sample(&c)
+                    .unwrap();
+
+                let expected_pages =
+                    (slots + 27) / 28;
+
+                // An invalid quantum cannot initiate
+                // physical reclamation.
+                assert!(
+                    core.cognitive_harp_retire_step(
+                        &c, 0
+                    ).is_err()
+                );
+
+                refusals += 1;
+
+                // Retirement is unavailable before
+                // authenticated initiation.
+                assert!(
+                    core.cognitive_harp_retire_step(
+                        &c, quantum
+                    ).is_err()
+                );
+
+                refusals += 1;
+
+                core.cognitive_harp_retire_begin(
+                    &c, &snapshot
+                ).unwrap();
+
+                let mut remaining = expected_pages;
+
+                while remaining > 0 {
+                    assert!(
+                        core.cognitive_harp_sample(
+                            &c
+                        ).is_err()
+                    );
+
+                    assert!(
+                        core.cognitive_harp_activate(
+                            &c, slots
+                        ).is_err()
+                    );
+
+                    assert!(
+                        core.cognitive_harp_append(
+                            &c, &snapshot, &[7u16; 32]
+                        ).is_err()
+                    );
+
+                    assert!(
+                        core.cognitive_harp_retire_begin(
+                            &c, &snapshot
+                        ).is_err()
+                    );
+
+                    let mut windows = [
+                        harp_native_ffi::Window::SENTINEL
+                    ];
+
+                    assert!(
+                        core.cognitive_harp_consume(
+                            &c,
+                            &snapshot,
+                            &[(end - 1) * 32],
+                            0,
+                            &mut windows
+                        ).is_err()
+                    );
+
+                    assert_eq!(
+                        windows[0],
+                        harp_native_ffi::Window::SENTINEL
+                    );
+
+                    refusals += 5;
+
+                    // End the current turn. No
+                    // reclamation may bypass admission.
+                    core.cognitive_turn_end().unwrap();
+
+                    assert!(
+                        core.cognitive_harp_retire_step(
+                            &c, quantum
+                        ).is_err()
+                    );
+
+                    refusals += 1;
+
+                    core.cognitive_turn_start(
+                        &read_budget()
+                    ).unwrap();
+
+                    turn_boundaries += 1;
+
+                    let actual = core
+                        .cognitive_coordinate()
+                        .unwrap();
+
+                    let count = remaining.min(quantum);
+
+                    let m = core
+                        .cognitive_harp_retire_step(
+                            &actual, quantum
+                        ).unwrap();
+
+                    assert_eq!(m.reclaimed, count);
+
+                    remaining -= count;
+
+                    assert_eq!(
+                        m.remaining, remaining
+                    );
+
+                    assert_eq!(
+                        m.complete,
+                        u32::from(remaining == 0)
+                    );
+
+                    assert_eq!(m.reserved, 0);
+
+                    reclaimed += count as u64;
+                    publications += 1;
+                }
+
+                let actual = core
+                    .cognitive_coordinate()
+                    .unwrap();
+
+                // Successful reactivation also
+                // requires an empty physical directory.
+                core.cognitive_harp_activate(
+                    &actual, slots
+                ).unwrap();
+
+                assert!(
+                    core.cognitive_harp_append(
+                        &actual,
+                        &snapshot,
+                        &[11u16; 32]
+                    ).is_err()
+                );
+
+                refusals += 1;
+
+                let fresh = core
+                    .cognitive_harp_sample(&actual)
+                    .unwrap();
+
+                core.cognitive_harp_append(
+                    &actual,
+                    &fresh,
+                    &[257u16; 32]
+                ).unwrap();
+
+                let fresh = core
+                    .cognitive_harp_sample(&actual)
+                    .unwrap();
+
+                let mut windows = [
+                    harp_native_ffi::Window::SENTINEL
+                ];
+
+                core.cognitive_harp_consume(
+                    &actual,
+                    &fresh,
+                    &[0u64],
+                    0,
+                    &mut windows
+                ).unwrap();
+
+                assert_eq!(
+                    &windows[0].token[2..],
+                    &[257u16; 32]
+                );
+
+                assert_eq!(
+                    &windows[0].valid[..2],
+                    &[0u8; 2]
+                );
+
+                assert_eq!(
+                    &windows[0].valid[2..],
+                    &[1u8; 32]
+                );
+
+                reactivations += 1;
+                lifecycles += 1;
+            }
+        }
+
+        assert_eq!(lifecycles, 60);
+        assert_eq!(reactivations, lifecycles);
+        assert_eq!(turn_boundaries, publications);
+
+        println!(
+            "HARP_LIVE_RETIREMENT_LIFECYCLES={}",
+            lifecycles
+        );
+
+        println!(
+            "HARP_LIVE_RETIREMENT_PUBLICATIONS={}",
+            publications
+        );
+
+        println!(
+            "HARP_LIVE_RECLAIMED_PHYSICAL_PAGES={}",
+            reclaimed
+        );
+
+        println!(
+            "HARP_LIVE_RETIREMENT_REFUSALS={}",
+            refusals
+        );
+
+        println!(
+            "HARP_LIVE_RETIREMENT_TURN_BOUNDARIES={}",
+            turn_boundaries
+        );
+
+        println!(
+            "HARP_LIVE_RETIREMENT_REACTIVATIONS={}",
+            reactivations
+        );
+
+        println!(
+            "HARP_LIVE_PARTIAL_RETIREMENT_EXCLUSION=PASS"
+        );
+
+        println!(
+            "HARP_LIVE_FRESH_PAYLOAD_PARITY=PASS"
+        );
+
+        println!(
+            "HARP_LIVE_RETIREMENT=PASS"
+        );
+    }
+
 
     #[test]
     fn m2i2r3_runtimecore_directory_residency(){
@@ -34848,4 +39404,353 @@ impl Core {
             })
         })
     }
+}
+
+// Private HARP native boundary.
+//
+// No independent owner or session construction.
+// Snapshots are initialized exclusively by native authority.
+// Safe RuntimeCore wrappers are installed separately.
+
+#[allow(dead_code)]
+mod harp_native_ffi {
+    use std::ffi::c_void;
+    use std::mem::MaybeUninit;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct Window {
+        pub(super) token: [u16;34],
+        pub(super) valid: [u8;34],
+    }
+
+    impl Window {
+        pub(super) const SENTINEL: Self = Self {
+            token: [0xa5a5;34],
+            valid: [0x5a;34],
+        };
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct ReadMetrics {
+        pub(super) owner_reads: u32,
+        pub(super) reused_pages: u32,
+        pub(super) windows: u32,
+    }
+
+    #[link(name = "cr5_production", kind = "static")]
+    extern "C" {
+        pub(super) fn ct_harp_consume(
+            owner: *mut c_void,
+            expected: *const super::Coordinate,
+            snapshot: *const Snapshot,
+            addresses: *const u64,
+            count: usize,
+            mode: u32,
+            out: *mut Window,
+            out_count: usize,
+            metrics: *mut ReadMetrics,
+        ) -> i32;
+    }
+
+
+    #[repr(C, align(8))]
+    pub(super) struct Snapshot {
+        bytes: [MaybeUninit<u8>; 112],
+    }
+
+    impl Snapshot {
+        pub(super) fn uninit() -> MaybeUninit<Self> {
+            MaybeUninit::uninit()
+        }
+    }
+
+    #[repr(C)]
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) struct Metrics {
+        pub(super) logical_pages: u32,
+        pub(super) physical_pages: u32,
+        pub(super) encoded_bytes: u32,
+        pub(super) published_bytes: u32,
+    }
+
+    #[link(name = "cr5_production", kind = "static")]
+    extern "C" {
+        pub(super) fn ct_harp_seal(
+            owner:*mut c_void,
+            expected:*const super::Coordinate,
+            snapshot:*const Snapshot,
+            pinned:u32
+        )->i32;
+        pub(super) fn ct_harp_retire_begin(
+            owner: *mut c_void,
+            expected: *const super::Coordinate,
+            snapshot: *const Snapshot,
+        ) -> i32;
+
+        pub(super) fn ct_harp_retire_step(
+            owner: *mut c_void,
+            expected: *const super::Coordinate,
+            quantum: u32,
+            out: *mut RetirementMetrics,
+        ) -> i32;
+
+        pub(super) fn ct_harp_activate(
+            owner: *mut c_void,
+            expected: *const super::Coordinate,
+            rolling: u32,
+        ) -> i32;
+
+        pub(super) fn ct_harp_owner_sample(
+            owner: *mut c_void,
+            expected: *const super::Coordinate,
+            out: *mut Snapshot,
+        ) -> i32;
+
+        pub(super) fn ct_harp_append(
+            owner: *mut c_void,
+            expected: *const super::Coordinate,
+            snapshot: *const Snapshot,
+            tokens: *const u16,
+            count: usize,
+            out: *mut Metrics,
+        ) -> i32;
+    }
+
+    #[cfg(test)]
+    mod qualification {
+        use super::*;
+        use std::mem::{
+            align_of, offset_of, size_of
+        };
+        use std::ptr::{
+            null, null_mut
+        };
+
+        #[test]
+        fn native_abi_and_null_owner_refusal() {
+            assert_eq!(size_of::<Snapshot>(),112);
+            assert_eq!(align_of::<Snapshot>(),8);
+
+            assert_eq!(size_of::<Metrics>(),16);
+            assert_eq!(align_of::<Metrics>(),4);
+
+            assert_eq!(
+                offset_of!(Metrics,logical_pages),0
+            );
+            assert_eq!(
+                offset_of!(Metrics,physical_pages),4
+            );
+            assert_eq!(
+                offset_of!(Metrics,encoded_bytes),8
+            );
+            assert_eq!(
+                offset_of!(Metrics,published_bytes),12
+            );
+
+            let mut metrics=Metrics {
+                logical_pages: 0x11223344,
+                physical_pages: 0x55667788,
+                encoded_bytes: 0x99aabbcc,
+                published_bytes: 0xddeeff00,
+            };
+
+            let expected_metrics=Metrics {
+                logical_pages: 0x11223344,
+                physical_pages: 0x55667788,
+                encoded_bytes: 0x99aabbcc,
+                published_bytes: 0xddeeff00,
+            };
+
+            // Initialized sentinel storage. Never interpreted
+            // as an authenticated authority snapshot.
+            let mut snapshot=Snapshot {
+                bytes: [MaybeUninit::new(0xa5);112],
+            };
+
+            let tokens=[0u16;32];
+
+            for _ in 0..4096 {
+                let activate=unsafe {
+                    ct_harp_activate(
+                        null_mut(),null(),28
+                    )
+                };
+
+                let sample=unsafe {
+                    ct_harp_owner_sample(
+                        null_mut(),null(),&mut snapshot
+                    )
+                };
+
+                let append=unsafe {
+                    ct_harp_append(
+                        null_mut(),
+                        null(),
+                        &snapshot,
+                        tokens.as_ptr(),
+                        tokens.len(),
+                        &mut metrics,
+                    )
+                };
+
+                assert_eq!(activate,300);
+                assert_eq!(sample,300);
+                assert_eq!(append,300);
+
+                assert_eq!(metrics,expected_metrics);
+
+                for byte in &snapshot.bytes {
+                    assert_eq!(
+                        unsafe { byte.assume_init() },
+                        0xa5
+                    );
+                }
+            }
+
+            println!("HARP_FFI_NATIVE_SYMBOLS=3");
+            println!("HARP_FFI_NULL_OWNER_REFUSALS=12288");
+            println!("HARP_FFI_OUTPUT_CONSERVATION=PASS");
+            println!("HARP_FFI_ABI_PARITY=PASS");
+        }
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct RetirementMetrics {
+        pub(super) reclaimed: u32,
+        pub(super) remaining: u32,
+        pub(super) complete: u32,
+        pub(super) reserved: u32,
+    }
+}
+
+// Authenticated HARP operations.
+// All calls use the existing serialized RuntimeCore owner.
+// No raw owner handle or authority snapshot is publicly exposed.
+
+#[allow(dead_code)]
+impl Core {
+    fn cognitive_harp_activate(
+        &mut self,
+        coordinate: &Coordinate,
+        rolling: u32,
+    ) -> NativeResult<()> {
+        self.cognitive_call(|r, _| {
+            rc(unsafe {
+                harp_native_ffi::ct_harp_activate(
+                    r, coordinate, rolling
+                )
+            })
+        })
+    }
+
+    fn cognitive_harp_sample(
+        &mut self,
+        coordinate: &Coordinate,
+    ) -> NativeResult<harp_native_ffi::Snapshot> {
+        self.cognitive_call(|r, _| {
+            output(|o| unsafe {
+                harp_native_ffi::ct_harp_owner_sample(
+                    r, coordinate, o
+                )
+            })
+        })
+    }
+
+    fn cognitive_harp_append(
+        &mut self,
+        coordinate: &Coordinate,
+        snapshot: &harp_native_ffi::Snapshot,
+        tokens: &[u16],
+    ) -> NativeResult<harp_native_ffi::Metrics> {
+        self.cognitive_call(|r, _| {
+            output(|o| unsafe {
+                harp_native_ffi::ct_harp_append(
+                    r,
+                    coordinate,
+                    snapshot,
+                    tokens.as_ptr(),
+                    tokens.len(),
+                    o,
+                )
+            })
+        })
+    }
+}
+
+#[allow(dead_code)]
+impl Core {
+    fn cognitive_harp_consume(
+        &mut self,
+        coordinate: &Coordinate,
+        snapshot: &harp_native_ffi::Snapshot,
+        addresses: &[u64],
+        mode: u32,
+        out: &mut [harp_native_ffi::Window],
+    ) -> NativeResult<harp_native_ffi::ReadMetrics> {
+        self.cognitive_call(|r, _| {
+            output(|metrics| unsafe {
+                harp_native_ffi::ct_harp_consume(
+                    r,
+                    coordinate,
+                    snapshot,
+                    addresses.as_ptr(),
+                    addresses.len(),
+                    mode,
+                    out.as_mut_ptr(),
+                    out.len(),
+                    metrics,
+                )
+            })
+        })
+    }
+}
+
+#[allow(dead_code)]
+impl Core {
+    fn cognitive_harp_seal(
+        &mut self,
+        coordinate:&Coordinate,
+        snapshot:&harp_native_ffi::Snapshot,
+        pinned:u32
+    )->NativeResult<()> {
+        self.cognitive_call(|r,_|
+            rc(unsafe {
+                harp_native_ffi::ct_harp_seal(
+                    r,coordinate,snapshot,pinned
+                )
+            })
+        )
+    }
+
+    fn cognitive_harp_retire_begin(
+        &mut self,
+        expected: &Coordinate,
+        snapshot: &harp_native_ffi::Snapshot,
+    ) -> NativeResult<()> {
+        self.cognitive_call(|r, _| {
+            rc(unsafe {
+                harp_native_ffi::ct_harp_retire_begin(
+                    r, expected, snapshot
+                )
+            })
+        })
+    }
+
+    fn cognitive_harp_retire_step(
+        &mut self,
+        expected: &Coordinate,
+        quantum: u32,
+    ) -> NativeResult<harp_native_ffi::RetirementMetrics> {
+        self.cognitive_call(|r, _| {
+            output(|o| unsafe {
+                harp_native_ffi::ct_harp_retire_step(
+                    r, expected, quantum, o
+                )
+            })
+        })
+    }
+
 }
